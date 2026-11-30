@@ -73,7 +73,7 @@ VAULT_SECRET_ID_FILE=/run/secrets/vault_secret_id
 | `ALATYR_CORS_ORIGINS` | `WIFI_CERT_CORS_ORIGINS`, `CORS_ORIGINS` | — | Разрешённые CORS-origin через запятую. Пусто — только localhost-порты для разработки. |
 | `ALATYR_TRUSTED_PROXIES` | — | — | CIDR обратных прокси, чьему `X-Forwarded-For` сервер верит. См. пояснение ниже. |
 | `ALATYR_LOG_LEVEL` | `WIFI_CERT_LOG_LEVEL`, `LOG_LEVEL` | `info` | `debug` \| `info` \| `warn` \| `error`. |
-| `ALATYR_DEFAULT_SSID` | `WIFI_CERT_DEFAULT_SSID`, `WIFI_SSID` | `CorpWiFi` | SSID, заводимый при первом старте, если список сетей пуст. |
+| `ALATYR_DEFAULT_SSID` | `WIFI_CERT_DEFAULT_SSID`, `WIFI_SSID` | — | SSID сети, заводимой при первом старте, если список сетей пуст. Сеть заводится **выключенной**: задайте ей имя RADIUS-сервера и включите в админке. Без ключа (с 1.7.0) сеть не заводится. |
 | `ALATYR_DEV_MODE` | `WIFI_CERT_DEV_MODE`, `AUTH_DEV_MODE` | `false` | Принимать `Bearer dev-token` как `cert-admin` без Keycloak. **Никогда не включайте в рабочей установке.** |
 
 !!! warning "`ALATYR_TRUSTED_PROXIES` пуст по умолчанию — и это важно за ingress"
