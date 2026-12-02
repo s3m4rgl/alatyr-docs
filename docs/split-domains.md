@@ -155,8 +155,12 @@ flowchart LR
     openssl x509 -in root-ca.pem -noout -fingerprint -sha256
     ```
 
-    Агент принимает отпечаток в этом виде как есть (с двоеточиями и
-    префиксом `SHA256 Fingerprint=`).
+    Агент принимает отпечаток в этом виде как есть: с двоеточиями, в любом
+    регистре и с префиксом — `sha256 Fingerprint=` у OpenSSL 3,
+    `SHA256 Fingerprint=` у прежних версий.
+
+    Понадобится и отпечаток корня Alatyr — его печатает `./first-up.sh` в
+    блоке «ЗАПИШИТЕ» (тот же, что ставили агентам до сих пор).
 
 **Результат.** Изнутри сети `getent hosts api.example.com admin.example.com`
 (на Windows — `Resolve-DnsName`) разрешает оба имени, снаружи — только
@@ -173,6 +177,46 @@ flowchart LR
 | `8443` | `ALATYR_HTTPS_PORT` набора |
 | `192.0.2.10` | адрес прокси, с которого он подключается к машине набора |
 | `192.168.0.0/16` | ваша внутренняя сеть, из которой открывают админку |
+
+### Какой nginx нужен
+
+Директива `http2 on;` из примера появилась в nginx 1.25.1. В дистрибутивах
+nginx старше: в Debian 12 — 1.22, в Ubuntu 24.04 — 1.24, и с ней `nginx -t`
+не проходит. Два пути:
+
+- **Поставить nginx из репозитория nginx.org** (Debian и Ubuntu):
+
+    ```bash
+    sudo apt install curl gnupg2 ca-certificates lsb-release
+    curl -fsS https://nginx.org/keys/nginx_signing.key \
+      | gpg --dearmor | sudo tee /usr/share/keyrings/nginx-archive-keyring.gpg >/dev/null
+    . /etc/os-release
+    echo "deb [signed-by=/usr/share/keyrings/nginx-archive-keyring.gpg] http://nginx.org/packages/$ID $VERSION_CODENAME nginx" \
+      | sudo tee /etc/apt/sources.list.d/nginx.list
+    sudo apt update && sudo apt install nginx
+    nginx -v
+    ```
+
+    Для RHEL и совместимых — инструкция на странице
+    [nginx: Linux packages](https://nginx.org/en/linux_packages.html).
+
+- **Оставить nginx дистрибутива (1.19.4 и новее)** и в обоих блоках
+  `server` на порту 443 заменить пару строк
+
+    ```nginx
+    listen 443 ssl;
+    http2 on;
+    ```
+
+    одной строкой `listen 443 ssl http2;`.
+
+В пакете nginx дистрибутива Debian и Ubuntu включён сайт по умолчанию с
+`listen 80 default_server`; вместе с блоком `default_server` из примера
+`nginx -t` откажет (`duplicate default server`). Выключите его:
+
+```bash
+sudo rm -f /etc/nginx/sites-enabled/default
+```
 
 ### Корень сертификата набора
 
@@ -204,6 +248,12 @@ openssl s_client -connect alatyr-host.example.com:8443 </dev/null 2>/dev/null \
 ([Своё доменное имя](installation.md#своё-доменное-имя-и-свой-сертификат)).
 
 ### Общая часть проксирования
+
+Каталога `/etc/nginx/snippets` у nginx из nginx.org нет — создайте его:
+
+```bash
+sudo mkdir -p /etc/nginx/snippets
+```
 
 `/etc/nginx/snippets/alatyr-proxy.conf`:
 
@@ -398,23 +448,125 @@ Https-вход набора отвечает **на всё**: и админку,
 | `ALATYR_PKI_PORT` (`8200`, списки отзыва) | из сети агентов; наружу — только если нужны [списки отзыва снаружи](#списки-отзыва-снаружи-по-желанию), и лучше через прокси |
 | Vault, PostgreSQL | ниоткуда снаружи набора (набор их наружу и не публикует) |
 
-**Результат.** С машины вне сети `curl -m 5 https://<внешний адрес машины
-набора>:8443/` не подключается (тайм-аут или отказ в соединении).
+!!! danger "Правила ufw, firewalld и цепочки INPUT эти порты не закрывают"
+    Порты `8443` и `3000` публикует Docker: подключение к ним он
+    перенаправляет в контейнер ещё до цепочки INPUT, поэтому правило
+    `deny 8443` в ufw, firewalld или в цепочке `input` nftables на них не
+    действует — снаружи `8443` продолжает отвечать. Закрывать их нужно в
+    цепочке `DOCKER-USER`, которую Docker для этого и оставляет, либо
+    межсетевым экраном вне машины набора.
+
+Ниже — правила для `DOCKER-USER` (Docker с iptables, как по умолчанию).
+Сопоставлять нужно по **исходному** порту назначения (`--ctorigdstport`):
+после перенаправления в контейнер порт у пакета другой. Набор слушает и
+IPv6, поэтому те же правила ставятся и в `ip6tables`.
+
+Сохраните сценарий `/usr/local/sbin/alatyr-docker-user.sh`, подставив свои
+значения в первых строках:
+
+```sh
+#!/bin/sh
+# Закрывает порты набора снаружи. Повторный запуск безопасен.
+set -eu
+IF=eth0                      # интерфейс, на который приходят внешние подключения
+PROXY4=192.0.2.10            # адрес прокси
+INTERNAL4=192.168.0.0/16     # внутренняя сеть — только на время переезда агентов; потом строку с ним удалить
+HTTPS_PORT=8443              # ALATYR_HTTPS_PORT
+UI_PORT=3000                 # ALATYR_UI_PORT
+
+for T in iptables ip6tables; do
+    $T -N ALATYR-PORTS 2>/dev/null || true
+    $T -F ALATYR-PORTS
+    $T -C DOCKER-USER -i "$IF" -j ALATYR-PORTS 2>/dev/null \
+        || $T -I DOCKER-USER -i "$IF" -j ALATYR-PORTS
+done
+
+# Разрешено: прокси и (на время переезда) внутренняя сеть — только к https-входу.
+iptables -A ALATYR-PORTS -s "$PROXY4" -p tcp -m conntrack --ctorigdstport "$HTTPS_PORT" --ctdir ORIGINAL -j RETURN
+iptables -A ALATYR-PORTS -s "$INTERNAL4" -p tcp -m conntrack --ctorigdstport "$HTTPS_PORT" --ctdir ORIGINAL -j RETURN
+
+# Остальным — закрыто, по IPv4 и по IPv6.
+for T in iptables ip6tables; do
+    for P in "$HTTPS_PORT" "$UI_PORT"; do
+        $T -A ALATYR-PORTS -p tcp -m conntrack --ctorigdstport "$P" --ctdir ORIGINAL -j DROP
+    done
+done
+```
+
+Если прокси или внутренняя сеть ходят к машине набора и по IPv6, добавьте
+для них такие же строки `ip6tables … -j RETURN` перед закрывающими.
+
+Чтобы правила переживали перезагрузку и перезапуск Docker, запускайте
+сценарий службой systemd после Docker —
+`/etc/systemd/system/alatyr-docker-user.service`:
+
+```ini
+[Unit]
+Description=Alatyr: закрыть порты набора снаружи
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/alatyr-docker-user.sh
+
+[Install]
+WantedBy=multi-user.target docker.service
+```
+
+```bash
+sudo chmod 755 /usr/local/sbin/alatyr-docker-user.sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now alatyr-docker-user.service
+sudo iptables -S ALATYR-PORTS && sudo ip6tables -S ALATYR-PORTS
+```
+
+Сохранять правила через `iptables-save` или `netfilter-persistent` не нужно:
+вместе с вашими они сохранят и цепочки Docker, а Docker заводит их сам при
+каждом запуске. Когда переезд агентов закончен, удалите строку с
+`INTERNAL4` и выполните `sudo systemctl restart alatyr-docker-user.service`.
+
+Если Docker настроен на межсетевой экран nftables (`"firewall-backend":
+"nftables"` в `/etc/docker/daemon.json`), цепочки `DOCKER-USER` нет —
+закрывайте порты межсетевым экраном вне машины набора.
+
+**Результат.** С машины вне сети `curl -m 5 -k https://<внешний адрес машины
+набора>:8443/` не подключается (тайм-аут), по IPv6 — так же; с прокси
+`curl -k https://alatyr-host.example.com:8443/api/v1/version` отвечает
+версией.
 
 ## Шаг 5. Подключите агентов к новому адресу
 
 ### Новые устройства
 
-Ставьте агента с адресом `https://api.example.com` и отпечатком корня,
-которым выпущен сертификат `api.example.com` (шаг 1). Порт `443` писать не
+Ставьте агента с адресом `https://api.example.com` и отпечатком
+`ALATYR_SERVER_CA_FINGERPRINT`, в котором через запятую два корня: корень
+сертификата `api.example.com` (шаг 1) и корень Alatyr. Порт `443` писать не
 нужно. Пример для Linux:
 
 ```bash
+sudo apt install network-manager      # агент Linux ставит сертификат через NetworkManager
 sudo ALATYR_SERVER="https://api.example.com" \
-     ALATYR_SERVER_CA_FINGERPRINT="<корень сертификата api.example.com>" \
+     ALATYR_SERVER_CA_FINGERPRINT="<корень сертификата api.example.com>,<корень Alatyr>" \
      ALATYR_CORP_DOMAIN="example.com" \
+     ALATYR_DEVICE_USER="<пользователь машины>" \
      apt install ./alatyr-agent_<версия>_amd64.deb
 ```
+
+`ALATYR_DEVICE_USER` нужен, когда пакет ставят не из консольного сеанса
+сотрудника (по SSH, скриптом): без него пользовательская половина агента
+остаётся выключенной — [Установка → Linux](installation.md#linux), абзац
+«Владелец машины».
+
+Зачем второй корень. Соединение агента идёт через прокси, и его проверяет
+первый корень. Сервер же сообщает агенту корень своего собственного
+https-входа — корень Alatyr. Если его нет в списке, агент на каждом такте
+пишет в журнал предупреждение «сервер объявил корень TLS, которого нет в
+явном якоре … Допишите отпечаток в ALATYR_SERVER_CA_FINGERPRINT» с корнем
+Alatyr в поле `missing`. Работе оно не мешает, но второй корень в списке
+его убирает и ничего не ослабляет: сертификаты под корнем Alatyr выпускает
+только сам набор и только на свои имена.
 
 Остальные системы и параметры — [Установка → Агент](installation.md#агент):
 везде вместо адреса набора подставляйте `https://api.example.com`.
@@ -437,8 +589,10 @@ sudo ALATYR_SERVER="https://api.example.com" \
     - `ALATYR_SERVER` — на `https://api.example.com`;
     - отпечаток корня — **допишите** через запятую корень сертификата
       `api.example.com` к уже заданному значению, в тот же ключ, которым
-      агент поставлен (`ALATYR_SERVER_CA_FINGERPRINT` или
-      `ALATYR_CA_FINGERPRINT`). Прежний отпечаток не убирайте.
+      агент поставлен: `ALATYR_SERVER_CA_FINGERPRINT` или, у агентов,
+      поставленных по прежней инструкции, устаревший `ALATYR_CA_FINGERPRINT`
+      ([какой ключ за что отвечает](installation.md#ca-fingerprint)). Прежний
+      отпечаток (корень Alatyr) не убирайте.
 
     Как это сделать на каждой системе — там же, где описана смена адреса
     при установке: [Linux](installation.md#linux) (шаг 2, правка
@@ -452,8 +606,10 @@ sudo ALATYR_SERVER="https://api.example.com" \
     Если при установке отпечаток не задавали вовсе, агент закрепит корень
     нового адреса сам, при первом обращении к нему.
 
-3. **Дождитесь следующего такта агента** — до 10 минут. Перезапуск службы
-   агента (команды — на тех же страницах) применяет новый адрес сразу.
+3. **Дождитесь следующего такта агента** — до 10 минут. После перезапуска
+   службы агента (команды — на тех же страницах) первое обращение к серверу
+   тоже не мгновенное: служба выжидает случайную паузу до двух минут, и всё
+   это время в журнале агента может не быть ни одной новой строки.
 
 Что происходит с устройством при смене адреса:
 
@@ -467,13 +623,19 @@ sudo ALATYR_SERVER="https://api.example.com" \
   будет отказ проверки сертификата сервера. Допишите отпечаток — адрес
   менять обратно не нужно.
 
-**Результат.** На машине `alatyr-agent status` (Linux:
-`sudo /usr/local/bin/alatyr-agent status`, macOS:
-`/Applications/alatyr-agent.app/Contents/MacOS/alatyr-agent status`, Windows:
-`& "C:\Program Files\AlatyrAgent\alatyr-agent.exe" status` из PowerShell
-администратора) показывает строку `Server:     https://api.example.com`, а в
-админке, в разделе **Устройства**, у этого устройства обновляется
-«Последняя активность».
+**Результат.** В админке, в разделе **Устройства**, у этого устройства
+«Последняя активность» показывает время **после** смены настроек. Это и есть
+доказательство, что агент работает через новый адрес.
+
+Строка `Server:     https://api.example.com (источник: …)` в выводе
+`alatyr-agent status` (Linux: `sudo /usr/local/bin/alatyr-agent status`,
+macOS: `/Applications/alatyr-agent.app/Contents/MacOS/alatyr-agent status`,
+Windows: `& "C:\Program Files\AlatyrAgent\alatyr-agent.exe" status` из
+PowerShell администратора) подтверждает только, что настройка применилась:
+она показывает новый адрес сразу после правки, **даже если подключиться к
+нему агент не может**. Не обновляется «Последняя активность» — ищите в
+журнале агента отказ `корень сертификата сервера не входит в закреплённые`:
+он означает, что не дописан отпечаток корня `api.example.com`.
 
 Когда «Последняя активность» обновилась у всех устройств уже после смены
 настроек, закройте https-вход набора из внутренней сети, оставив доступ
@@ -518,6 +680,10 @@ Vault публикует списки отзыва сам, по своему а�
 ## Проверка
 
 Выполняйте по порядку. Всё, что «снаружи», — с машины вне вашей сети.
+Команды `curl` в пунктах 1–4 проверяют сертификат `api.example.com`: если он
+выпущен корпоративным УЦ, корень которого не установлен в системное
+хранилище этой машины, добавьте к ним `--cacert root-ca.pem` (файл корня из
+шага 1).
 
 1. **API доступен снаружи.**
 
@@ -564,11 +730,14 @@ Vault публикует списки отзыва сам, по своему а�
    пункта 1:
 
     ```bash
-    docker compose logs server | grep '/api/v1/version' | tail -1
+    docker compose logs --since 10m server | grep '/api/v1/version' \
+      | grep -v -e '"client_ip":"::1"' -e '"client_ip":"127.0.0.1"' | tail -3
     ```
 
-    В строке поле `client_ip` — адрес машины, с которой вы выполнили
-    пункт 1, а не `192.0.2.10` и не `198.18.231.x`.
+    Фильтр нужен: проверка здоровья набора запрашивает тот же путь каждые
+    5 секунд изнутри контейнера, с адресом `::1`. В оставшихся строках поле
+    `client_ip` — адрес машины, с которой вы выполнили пункт 1, а не
+    `192.0.2.10` и не `198.18.231.x`.
 
 7. **Админка работает изнутри.** Откройте `https://admin.example.com` в
    браузере из внутренней сети и войдите. Браузер не предупреждает о
@@ -578,12 +747,13 @@ Vault публикует списки отзыва сам, по своему а�
 8. **Новый агент снаружи получает сертификат.** На машине вне сети
    поставьте агента с `ALATYR_SERVER=https://api.example.com` (шаг 5).
    Устройство появляется в админке в разделе **Устройства**; после одобрения
-   агент ставит сертификат. `alatyr-agent status` показывает
-   `Server:     https://api.example.com`.
+   агент ставит сертификат, и `alatyr-agent status` показывает его
+   установленным.
 
 9. **Переехавший агент на связи.** На машине, где адрес сменили (шаг 5),
-   `alatyr-agent status` показывает новый адрес, а «Последняя активность»
-   устройства в админке — время после смены.
+   «Последняя активность» устройства в админке показывает время после смены.
+   Строки `Server:` в `alatyr-agent status` для этого мало (шаг 5,
+   «Результат»).
 
 ## Что нельзя открывать наружу
 
