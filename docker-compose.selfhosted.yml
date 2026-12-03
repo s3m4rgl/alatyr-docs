@@ -1,47 +1,40 @@
-# УСТАРЕЛ (с выпуска v1.5.5). Для новых установок берите набор
-# развёртывания из выпуска — `alatyr-deploy-<версия>.tar.gz` в
-# https://github.com/s3m4rgl/alatyr-docs/releases (с v1.5.5): там корневой и
-# промежуточные УЦ, `first-up.sh` печатает учётные данные, тег образов вписан.
-# Этот файл оставлен для уже развёрнутых установок.
+# Прежний состав Alatyr со ВСТРОЕННЫМ удостоверяющим центром (Vault внутри
+# состава) — для установок, уже развёрнутых на нём. Новым установкам —
+# набор развёртывания из выпуска (`alatyr-deploy-<версия>.tar.gz`,
+# https://github.com/s3m4rgl/alatyr-docs/releases). Разбор — страница
+# «Прежний состав со встроенным УЦ» документации.
 #
-# Самостоятельная поставка Alatyr со ВСТРОЕННЫМ удостоверяющим центром.
+# Vault здесь НАСТОЯЩИЙ, не демонстрационный: файловое хранилище на томе,
+# инициализация и распечатывание, AppRole вместо корневого токена, отдельный
+# промежуточный УЦ на каждую цель. Позже установка может переехать на ваш
+# внешний Vault: профили издателей в админке указывают на другой адрес и
+# точку монтирования, код менять не нужно.
 #
-# Прежний состав со встроенным УЦ — для уже развёрнутых на нём установок;
-# новым установкам — набор развёртывания из выпуска.
-#
-# Vault внутри и НАСТОЯЩИЙ: файловое хранилище на томе, инициализация и
-# распечатывание, AppRole вместо корневого токена, отдельный промежуточный УЦ
-# на каждую цель.
-#
-# Сценарий, под который он сделан: пилот начинается со встроенного УЦ, а
-# позже переезжает на ваш Vault. Переезд не требует правок кода —
-# профили издателей в админке указывают на другой адрес и mount.
-#
-# ── Что обязательно задать перед первым запуском (.env) ─────────────
+# ── Что обязательно задать перед первым запуском (.env рядом с файлом) ─────
 #   ALATYR_IMAGE_TAG                 — версия поставки (тега latest нет)
 #   DB_PASSWORD                      — пароль PostgreSQL
 #   ALATYR_LOCAL_ADMIN_EMAIL         — первый администратор
 #   ALATYR_LOCAL_ADMIN_PASSWORD      — его пароль (убрать после первого входа)
 #   ALATYR_LOCAL_JWT_SECRET          — openssl rand -hex 32
+#   ALATYR_SCEP_ENC_KEY              — openssl rand -hex 32; ключ шифрования
+#                                      настроек издателей, постоянный: смена
+#                                      ключа теряет сохранённые настройки
 #   ALATYR_PKI_ALLOWED_DOMAINS       — ваши домены (через запятую)
 #
-# ── Что настроить ПОСЛЕ первого запуска ───────────────────────────────────
-#   Профили издателей в админке: wifi → pki_wifi/alatyr,
-#   user_mtls → pki_user_mtls/user-mtls, k8s → pki_k8s/k8s.
-#   Служебный контейнер поднимает эти точки монтирования и роли, но КУДА
-#   ходит каждая цель — запись в базе, и без неё заявки уедут в vault_failed.
+# ── Порты на хосте ────────────────────────────────────────────────────────
+#   ALATYR_API_PORT (8090)  — API сервера Alatyr, к нему ходят агенты;
+#   ALATYR_UI_PORT  (3000)  — админка.
+#   У Vault портов наружу нет.
 #
 # ── Чего этот файл НЕ делает ──────────────────────────────────────────────
-#   * не резервирует БД и УЦ — см. страницу «Встроенный удостоверяющий центр»
-#     документации, раздел «Резервная копия»;
-#   * не поднимает вторую реплику сервера — ограничения на N репликах
-#     перечислены в публичном документе об отказоустойчивости;
-#   * не заменяет auto-unseal через KMS. Ключ распечатывания по умолчанию
-#     лежит в томе рядом с данными, и это осознанный компромисс пилота —
-#     служебный контейнер говорит об этом при первом запуске.
+#   * не резервирует БД и УЦ — см. раздел «Резервная копия» на странице;
+#   * не поднимает вторую реплику сервера;
+#   * не распечатывает Vault через KMS. Ключ распечатывания по умолчанию
+#     лежит в томе рядом с данными — служебный контейнер говорит об этом при
+#     первом запуске.
 #
 # ── Откуда берутся образы ─────────────────────────────────────────────────
-#   * из реестра по тегу — умолчание (`docker compose ... pull`);
+#   * из Docker Hub по тегу — умолчание (`docker compose ... pull`);
 #   * из вашего реестра — задать ALATYR_SERVER_IMAGE/ALATYR_UI_IMAGE.
 name: alatyr
 
@@ -55,10 +48,10 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U wifi_cert"]
-      interval: 10s
+      test: ["CMD-SHELL", "pg_isready -U wifi_cert -d alatyr"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
     restart: unless-stopped
 
   # ── Встроенный УЦ ────────────────────────────────────────────────────────
@@ -94,18 +87,24 @@ services:
     environment:
       VAULT_ADDR: "http://vault:8200"
       VAULT_CERT_TTL_HOURS: ${VAULT_CERT_TTL_HOURS:-26280}
-      # Ваши домены. Обязательны: роль Vault — второй рубеж проверки
-      # имени после сервера, и сузить её больше нечем. Служебный контейнер
+      # Адрес, по которому Vault видят КЛИЕНТЫ: попадает в AIA/CRL каждого
+      # сертификата. Пусто — адреса не пишутся вовсе; имя службы `vault` сюда
+      # не годится — снаружи оно не разрешается.
+      ALATYR_PKI_PUBLIC_ADDR: ${ALATYR_PKI_PUBLIC_ADDR:-}
+      # Ваши домены. Обязательны: роль Vault — второй рубеж проверки имени
+      # после сервера, и сузить её больше нечем. Служебный контейнер
       # откажется работать без этого значения, а не заведёт роль «на любое
-      # имя» молча (README, «Продовая роль Vault PKI»).
+      # имя» молча.
       ALATYR_PKI_ALLOWED_DOMAINS: ${ALATYR_PKI_ALLOWED_DOMAINS:?задайте ALATYR_PKI_ALLOWED_DOMAINS, например corp.example}
       ALATYR_PKI_ALLOW_SUBDOMAINS: ${ALATYR_PKI_ALLOW_SUBDOMAINS:-true}
       ROOT_CA_CN: ${ROOT_CA_CN:-Alatyr Root CA}
       WIFI_CA_CN: ${WIFI_CA_CN:-Alatyr WiFi Issuing CA}
       USER_MTLS_CA_CN: ${USER_MTLS_CA_CN:-Alatyr User mTLS Issuing CA}
       K8S_CA_CN: ${K8S_CA_CN:-Alatyr Kubernetes Issuing CA}
-      # Владелец файлов с кредами: сервер работает от непривилегированного
-      # пользователя своего образа, а служебный контейнер — от root.
+      VPN_CA_CN: ${VPN_CA_CN:-Alatyr VPN Issuing CA}
+      # Владелец файлов с учётными данными: сервер работает от
+      # непривилегированного пользователя своего образа, а служебный
+      # контейнер — от root.
       ALATYR_CREDS_UID: ${ALATYR_CREDS_UID:-100}
       ALATYR_CREDS_GID: ${ALATYR_CREDS_GID:-101}
     volumes:
@@ -122,38 +121,54 @@ services:
     image: ${ALATYR_SERVER_IMAGE:-s3m4rgl/alatyr-server}:${ALATYR_IMAGE_TAG:?задайте ALATYR_IMAGE_TAG — версию поставки; тега latest нет намеренно}
     environment:
       ALATYR_SERVER_PORT: "8090"
-      ALATYR_DB_URL: "postgres://wifi_cert:${DB_PASSWORD}@postgres:5432/alatyr?sslmode=disable"
+      # Подключение к базе — составными частями: строку подключения сервер
+      # собирает и экранирует сам, пароль может содержать любые символы.
+      ALATYR_DB_HOST: "postgres"
+      ALATYR_DB_PORT: "5432"
+      ALATYR_DB_USER: "wifi_cert"
+      ALATYR_DB_PASSWORD: "${DB_PASSWORD:?задайте DB_PASSWORD в .env}"
+      ALATYR_DB_NAME: "alatyr"
+      ALATYR_DB_SSLMODE: "disable"
 
+      # Подключение к Vault. Общие VAULT_* закрепляют цель wifi; остальные
+      # цели получают адрес и учётку из этих же значений через профили
+      # издателей (служба issuers-init ниже).
       VAULT_ADDR: "http://vault:8200"
-      # Креды AppRole выписывает служебный контейнер УЖЕ ПОСЛЕ старта стека,
-      # поэтому передать их переменной окружения невозможно: compose читает
-      # `environment:` один раз, до того. Форма <ИМЯ>_FILE читает значение из
-      # файла в момент запуска сервера — см. страницу «Конфигурация» документации.
+      # Учётку AppRole выписывает служебный контейнер УЖЕ ПОСЛЕ старта
+      # состава, поэтому передать её переменной окружения невозможно: compose
+      # читает `environment:` один раз, до того. Форма <ИМЯ>_FILE читает
+      # значение из файла в момент запуска сервера.
       VAULT_ROLE_ID_FILE: /run/alatyr/vault_role_id
       VAULT_SECRET_ID_FILE: /run/alatyr/vault_secret_id
       VAULT_PKI_MOUNT: ${VAULT_PKI_MOUNT:-pki_wifi}
       VAULT_PKI_ROLE: ${VAULT_PKI_ROLE:-alatyr}
       VAULT_CERT_TTL_HOURS: ${VAULT_CERT_TTL_HOURS:-26280}
 
+      # Ключ шифрования настроек издателей (токен и Secret ID Vault, пароль
+      # SCEP). Без постоянного ключа настройки, сохранённые в админке, после
+      # перезапуска не расшифровать, и цели user_mtls, vpn, k8s и ssh
+      # остаются без адреса Vault.
+      ALATYR_SCEP_ENC_KEY: ${ALATYR_SCEP_ENC_KEY:?задайте ALATYR_SCEP_ENC_KEY в .env (64 hex-символа, openssl rand -hex 32)}
+
       KEYCLOAK_URL: ${KEYCLOAK_URL:-}
       KEYCLOAK_REALM: ${KEYCLOAK_REALM:-}
       KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-}
       KEYCLOAK_CLIENT_SECRET: ${KEYCLOAK_CLIENT_SECRET:-}
 
-      ALATYR_DEFAULT_SSID: ${ALATYR_DEFAULT_SSID:-CorpWiFi}
+      ALATYR_DEFAULT_SSID: ${ALATYR_DEFAULT_SSID:-}
       ALATYR_CORS_ORIGINS: ${ALATYR_CORS_ORIGINS:-}
       ALATYR_LOG_LEVEL: ${ALATYR_LOG_LEVEL:-info}
-      # Режим разработки в этом файле не предусмотрен: он раздаёт права
-      # cert-admin по строке 'Bearer dev-token'.
+      # Режим разработки в этом файле не предусмотрен.
       ALATYR_DEV_MODE: "false"
 
       ALATYR_LOCAL_AUTH_ENABLED: ${ALATYR_LOCAL_AUTH_ENABLED:-true}
       ALATYR_LOCAL_JWT_SECRET: ${ALATYR_LOCAL_JWT_SECRET:?задайте ALATYR_LOCAL_JWT_SECRET (openssl rand -hex 32)}
       ALATYR_LOCAL_ADMIN_EMAIL: ${ALATYR_LOCAL_ADMIN_EMAIL:-}
       ALATYR_LOCAL_ADMIN_PASSWORD: ${ALATYR_LOCAL_ADMIN_PASSWORD:-}
-      # ── Каталог Active Directory: SID для входа в домен по карте ───────────
+
+      # ── Служба каталогов Active Directory: SID для входа в домен по карте ──
       # Пусто ALATYR_DIRECTORY_URL — каталог выключен, сертификат ad_logon
-      # выписывается без SID. См. docs/ad-logon/identity.md.
+      # выписывается без SID.
       ALATYR_DIRECTORY_URL: ${ALATYR_DIRECTORY_URL:-}
       ALATYR_DIRECTORY_BIND_DN: ${ALATYR_DIRECTORY_BIND_DN:-}
       ALATYR_DIRECTORY_BIND_PASSWORD: ${ALATYR_DIRECTORY_BIND_PASSWORD:-}
@@ -161,27 +176,80 @@ services:
       ALATYR_DIRECTORY_INSECURE_SKIP_VERIFY: ${ALATYR_DIRECTORY_INSECURE_SKIP_VERIFY:-false}
       ALATYR_DIRECTORY_SID_DAILY_LIMIT: ${ALATYR_DIRECTORY_SID_DAILY_LIMIT:-3}
       ALATYR_DIRECTORY_TIMEOUT_SECONDS: ${ALATYR_DIRECTORY_TIMEOUT_SECONDS:-5}
+      ALATYR_DIRECTORY_IDENTITY_ATTRIBUTE: ${ALATYR_DIRECTORY_IDENTITY_ATTRIBUTE:-mail}
       # ── Издатель SCEP (цель ad_logon) ──────────────────────────────────────
-      # Постоянный ключ шифрования настроек издателя (openssl rand -hex 32) и
-      # частные сети, куда издателю разрешено ходить (адрес NDES).
-      ALATYR_SCEP_ENC_KEY: ${ALATYR_SCEP_ENC_KEY:-}
+      # Частные сети, куда издателю разрешено ходить (адрес NDES).
       ALATYR_SCEP_INTERNAL_CIDRS: ${ALATYR_SCEP_INTERNAL_CIDRS:-}
+
+      # ── Обновление агентов: выпуски и пакеты ───────────────────────────────
+      # Пакеты всех ОС, загруженные в админке (Настройки → Обновление агента),
+      # лежат на томе agent_packages и раздаются агентам этим сервером.
+      ALATYR_AGENT_PACKAGE_DIR: "${ALATYR_AGENT_PACKAGE_DIR:-/var/lib/alatyr/agent-packages}"
+      ALATYR_AGENT_PACKAGE_MAX_MB: "${ALATYR_AGENT_PACKAGE_MAX_MB:-512}"
+      ALATYR_AGENT_PACKAGE_STORE_MAX_MB: "${ALATYR_AGENT_PACKAGE_STORE_MAX_MB:-0}"
+      ALATYR_AGENT_BUNDLE_MAX_MB: "${ALATYR_AGENT_BUNDLE_MAX_MB:-2048}"
     volumes:
       - vault_creds:/run/alatyr:ro
+      - agent_packages:/var/lib/alatyr/agent-packages
     ports:
-      - "8090:8090"
+      - "${ALATYR_API_PORT:-8090}:8090"
     depends_on:
       postgres:
         condition: service_healthy
       vault-bootstrap:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:8090/health || exit 1"]
-      interval: 30s
+      test: ["CMD-SHELL", "wget -qO- http://localhost:8090/api/v1/version >/dev/null 2>&1 || exit 1"]
+      interval: 5s
       timeout: 5s
-      retries: 3
-      start_period: 10s
+      retries: 20
+      # Первый запуск применяет миграции базы — на медленном диске это
+      # несколько минут. Внутри start_period неудачные проверки не
+      # считаются, а первая удачная сразу делает сервер healthy.
+      start_period: ${ALATYR_SERVER_START_PERIOD:-10m}
     restart: unless-stopped
+
+  # ── Профили издателей: цель → её промежуточный УЦ ─────────────────────────
+  # Промежуточные УЦ заводит vault-bootstrap, но КУДА ходит каждая цель, знает
+  # только её профиль в базе сервера. Поэтому шаг стоит ПОСЛЕ готовности
+  # сервера: таблицу создают его миграции. Адрес Vault и учётку AppRole
+  # профиль получает от сервера при первом чтении — из общих VAULT_*.
+  #
+  # ON CONFLICT DO NOTHING: профиль, который администратор уже настроил, не
+  # перезаписывается никогда. Выполняется на каждый `up`, выходит с нулём.
+  issuers-init:
+    image: postgres:15
+    depends_on:
+      alatyr-server:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: wifi_cert
+      PGPASSWORD: "${DB_PASSWORD:?задайте DB_PASSWORD в .env}"
+      PGDATABASE: alatyr
+      PGSSLMODE: disable
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        echo "[issuers-init] направляю цели в их промежуточные УЦ"
+        psql -v ON_ERROR_STOP=1 -qAt <<'SQL'
+        INSERT INTO issuer_profiles (purpose, backend, vault_mount, vault_role, enabled, created_by, auto_renew_same_key)
+        VALUES
+          ('user_mtls', 'vault',     'pki_user_mtls',     'user-mtls', true, 'selfhosted/issuers-init', true),
+          ('vpn',       'vault',     'pki_vpn',           'vpn',       true, 'selfhosted/issuers-init', true),
+          ('k8s',       'vault',     'pki_k8s',           'k8s',       true, 'selfhosted/issuers-init', true),
+          ('ssh',       'vault_ssh', 'ssh-client-signer', 'ssh-user',  true, 'selfhosted/issuers-init', true)
+        ON CONFLICT (purpose) DO NOTHING;
+        SQL
+        for p in user_mtls vpn k8s ssh; do
+          row=$$(psql -qAt -F ' ' -c "SELECT enabled, coalesce(vault_mount,'-'), coalesce(vault_role,'-') FROM issuer_profiles WHERE purpose='$$p'")
+          echo "[issuers-init]   $$p: $${row:-профиля нет}"
+        done
+        echo "[issuers-init] готово"
+    restart: "no"
 
   alatyr-ui:
     image: ${ALATYR_UI_IMAGE:-s3m4rgl/alatyr-frontend}:${ALATYR_IMAGE_TAG:?задайте ALATYR_IMAGE_TAG}
@@ -190,14 +258,17 @@ services:
       VITE_KEYCLOAK_REALM: ${KEYCLOAK_REALM:-}
       VITE_KEYCLOAK_CLIENT_ID: ${KEYCLOAK_CLIENT_ID:-}
     ports:
-      - "3000:8080"
+      - "${ALATYR_UI_PORT:-3000}:8080"
     depends_on:
       alatyr-server:
         condition: service_healthy
+      issuers-init:
+        condition: service_completed_successfully
     restart: unless-stopped
 
 volumes:
-  postgres_data:
-  vault_data:   # хранилище Vault: здесь живёт корневой ключ УЦ
-  vault_keys:   # init.json — ключ распечатывания и корневой токен
-  vault_creds:  # role_id/secret_id, которые читает сервер
+  postgres_data:   # устройства, заявки, выданные сертификаты, аудит
+  vault_data:      # хранилище Vault: здесь живёт корневой ключ УЦ
+  vault_keys:      # init.json — ключ распечатывания и корневой токен
+  vault_creds:     # role_id/secret_id, которые читает сервер
+  agent_packages:  # пакеты агента, загруженные в админке
