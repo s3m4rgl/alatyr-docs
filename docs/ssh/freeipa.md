@@ -1,7 +1,7 @@
 # Совмещение с FreeIPA
 
 !!! danger "Прочитайте до начала работ"
-    Если на сервере уже настроен FreeIPA, а вы просто добавите строку Alatyr в
+    Если на SSH-сервере уже настроен ваш FreeIPA, а вы просто добавите строку Alatyr в
     настройки `sshd`, одна из двух схем перестанет работать — и ничего об
     этом не скажет.
 
@@ -23,7 +23,7 @@ AuthorizedPrincipalsCommandUser alatyr-kh
 AuthorizedKeysCommand     /usr/bin/sss_ssh_authorizedkeys
 AuthorizedKeysCommandUser nobody
 
-# наши учётные записи — источник Alatyr; блок Match — в конце sshd_config
+# эти учётные записи берут ключи из Alatyr; блок Match — в конце sshd_config
 Match User svc-deploy,svc-backup
     AuthorizedKeysCommand     /usr/local/sbin/alatyr-keyholder-get.sh keys principal=%u format=text
     AuthorizedKeysCommandUser alatyr-kh
