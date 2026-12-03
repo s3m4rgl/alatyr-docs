@@ -79,7 +79,7 @@ nav:
   - Развёртывание и настройка:
       - Установка: installation.md
       - Админка и API агентов на разных доменах: split-domains.md
-      - Своё или внешнее: dependencies.md
+      - Встроенное или внешнее: dependencies.md
       - Встроенный УЦ: selfhosted-ca.md
       - Конфигурация: configuration.md
   - Администрирование:
@@ -116,7 +116,7 @@ nav:
       - Доступ к Kubernetes:
           - Обзор: k8s/index.md
           - Настройка: k8s/setup.md
-          - Два режима доставки credential: k8s/delivery.md
+          - "Как kubectl получает доступ: два режима": k8s/delivery.md
           - Нюансы и пределы: k8s/caveats.md
       - Доступ по VPN:
           - Обзор: vpn/index.md
