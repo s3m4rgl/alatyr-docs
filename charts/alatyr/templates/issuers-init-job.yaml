@@ -1,0 +1,205 @@
+{{- /*
+ПРОФИЛИ ИЗДАТЕЛЕЙ ИЗ КОРОБКИ: цель → её издатель в Vault.
+
+То же, что служба issuers-init набора docker compose, и тем же SQL
+(files/issuers-seed.sql). Строки user_mtls, vpn, k8s и ssh
+вставляются мимо приложения, поэтому адрес Vault и учётку (AppRole или токен
+сервера — VAULT_* из values и Secret) каждая получает разовым переносом при
+первом чтении сервером. Профиль, заведённый через админку или API, отметку
+переноса получает сразу, перенос по нему не идёт — без засева у этих целей
+оставался пустой адрес Vault.
+
+ON CONFLICT DO NOTHING: профиль, который администратор уже настроил, не
+перезаписывается никогда — ни при установке, ни при каждом helm upgrade.
+Кого пускать по ssh, решает оператор: список «Кто допущен» в засеянной
+строке пуст, а пустой список запрещает вход всем.
+
+ПОЧЕМУ ХУК post-install/post-upgrade. Таблицу создают миграции сервера,
+поэтому задача ждёт, пока они дойдут до нужной схемы, и пока служба сервера
+не ответит (под готов — миграции применены). Код ≠ 0 роняет helm
+install/upgrade: подняться молча без профилей издателей установка не
+должна. Отказ виден так:
+  kubectl -n <ns> logs job/<релиз>-issuers-init
+Перенос из окружения требует постоянного ключа шифрования настроек
+издателя (ключ scep-enc-key в Secret) — без него сервер перенос не делает,
+поэтому задача без ключа отказывает (exit 1) и называет его.
+*/ -}}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "chart.fullname" . }}-issuers-init
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/component: issuers-init
+    {{- include "chart.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "0"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 2
+  # Первичная установка применяет все миграции; на медленном диске — минуты
+  # (у набора compose окно ожидания сервера 10 минут). Срок пода — своё окно
+  # ожидания скрипта плюс запас: отказ по окну приходит с текстом.
+  activeDeadlineSeconds: {{ add (.Values.issuersInit.waitSeconds | int) 100 }}
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      annotations:
+        sidecar.istio.io/inject: "false"
+      labels:
+        app.kubernetes.io/component: issuers-init
+        {{- include "chart.selectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        # Пользователь postgres образа postgres (debian): 999.
+        runAsUser: 999
+        runAsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: issuers-init
+          image: {{ .Values.issuersInit.image | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command:
+            - bash
+            - -c
+            - |
+              set -eu
+              psql_() {
+                if [ -n "${DATABASE_URL:-}" ]; then psql "$DATABASE_URL" "$@"; else psql "$@"; fi
+              }
+              # Ключ шифрования настроек издателя: без него сервер не переносит
+              # адрес и учётку Vault в засеянные профили, и цели не выдаются.
+              # Значение ключа не печатается.
+              key="${ALATYR_SCEP_ENC_KEY:-}"
+              if [ -z "$key" ]; then
+                echo "ОТКАЗ: в Secret {{ .Values.secrets.existingSecret }} нет ключа scep-enc-key (64 hex-символа: openssl rand -hex 32)." >&2
+                echo "  Без него сервер не переносит адрес и учётку Vault в профили user_mtls/vpn/k8s/ssh — эти цели не выдаются." >&2
+                echo "  Добавьте ключ в Secret, перезапустите сервер (kubectl rollout restart deploy) и повторите helm upgrade." >&2
+                exit 1
+              fi
+              if ! [[ "$key" =~ ^[0-9A-Fa-f]{64}$ ]]; then
+                echo "ОТКАЗ: ключ scep-enc-key в Secret {{ .Values.secrets.existingSecret }} не 64 hex-символа (без пробелов и перевода строки; openssl rand -hex 32) — сервер с ним не стартует." >&2
+                exit 1
+              fi
+              # Своё окно ожидания — короче activeDeadlineSeconds, чтобы отказ
+              # пришёл с текстом, а не убийством пода по сроку. Отсчёт — по
+              # реальному времени ($SECONDS): зависший psql тоже тратит окно
+              # (подключение ограничено PGCONNECT_TIMEOUT).
+              limit={{ .Values.issuersInit.waitSeconds | int }}
+              report_every="${ISSUERS_INIT_REPORT_EVERY:-60}"
+              echo "Жду схему базы (миграции сервера) и готовность сервера, не дольше ${limit} с..."
+              SECONDS=0; last_err=""; next_report=$report_every
+              while :; do
+                if out=$(psql_ -qAt -c "SELECT count(*) FROM information_schema.columns WHERE table_name = 'issuer_profiles' AND column_name = 'vault_conn_decided_at'" 2>&1); then
+                  if [ "$out" = 1 ]; then
+                    if timeout 3 bash -c '</dev/tcp/alatyr-server/8090' 2>/dev/null; then break; fi
+                    last_err="схема готова, служба alatyr-server:8090 не отвечает (под сервера не готов)"
+                  else
+                    last_err="база доступна, миграции сервера ещё не дошли до issuer_profiles.vault_conn_decided_at"
+                  fi
+                else
+                  last_err="psql: $(printf '%s' "$out" | tail -n 1)"
+                fi
+                if [ "$SECONDS" -ge "$limit" ]; then
+                  echo "ОТКАЗ: за ${limit} с не дождался базы и сервера. Последняя ошибка: ${last_err}" >&2
+                  echo "  Проверьте сервер: kubectl -n {{ .Values.namespace }} logs deploy/{{ include "chart.fullname" . }}-server; строку database-url и доступ к базе из кластера." >&2
+                  exit 1
+                fi
+                if [ "$SECONDS" -ge "$next_report" ]; then
+                  echo "  ждём ${SECONDS} с: ${last_err}"
+                  next_report=$((SECONDS + report_every))
+                fi
+                sleep 5
+              done
+              echo "Направляю цели в их промежуточные УЦ..."
+              psql_ -v ON_ERROR_STOP=1 -qAt <<'SQL'
+              {{- .Files.Get "files/issuers-seed.sql" | nindent 14 }}
+              SQL
+              # Проверка фактом, а не кодом возврата INSERT.
+              bad=0
+              for p in user_mtls vpn k8s ssh; do
+                row=$(psql_ -qAt -c "SELECT enabled, coalesce(vault_mount,'') FROM issuer_profiles WHERE purpose='$p'")
+                case "$row" in
+                  t\|*) echo "  $p → ${row#t|}" ;;
+                  f\|*) echo "  $p: профиль выключен администратором — цель не выдаётся" ;;
+                  *) echo "  ОТКАЗ: профиля цели $p нет после записи — выдача по ней невозможна" >&2; bad=1 ;;
+                esac
+              done
+              [ "$bad" = 0 ] || exit 1
+              echo "Профили издателей готовы."
+          env:
+            # Подключение psql не дольше 5 с: недоступная база не вешает
+            # итерацию ожидания дольше окна.
+            - name: PGCONNECT_TIMEOUT
+              value: "5"
+            - name: ALATYR_SCEP_ENC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: scep-enc-key
+                  # optional: отсутствие ключа скрипт называет словами, а не
+                  # CreateContainerConfigError без текста.
+                  optional: true
+            {{- if eq .Values.postgres.mode "external" }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: database-url
+            {{- else }}
+            - name: PGHOST
+              value: "{{ include "chart.fullname" . }}-postgres"
+            - name: PGPORT
+              value: "5432"
+            - name: PGUSER
+              value: {{ .Values.postgres.user | quote }}
+            - name: PGDATABASE
+              value: {{ .Values.postgres.db | quote }}
+            - name: PGSSLMODE
+              value: "disable"
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: postgres-password
+            {{- end }}
+          terminationMessagePolicy: FallbackToLogsOnError
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          {{- if .Values.trust.existingConfigMap }}
+          # Корни УЦ: строка подключения внешней базы ссылается на них
+          # (sslrootcert=/etc/alatyr/trust/db-ca.pem).
+          volumeMounts:
+            - name: trust
+              mountPath: /etc/alatyr/trust
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+          {{- else }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.trust.existingConfigMap }}
+        - name: trust
+          configMap:
+            name: {{ .Values.trust.existingConfigMap }}
+        {{- end }}

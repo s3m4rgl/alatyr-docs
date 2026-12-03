@@ -48,4 +48,52 @@ spec:
                 name: {{ include "chart.fullname" . }}-frontend
                 port:
                   number: 8080
+{{- if .Values.ingress.uploadAnnotations }}
+---
+# Загрузка выпусков агента: свой потолок тела и таймауты (см.
+# ingress.uploadAnnotations в values.yaml).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "chart.fullname" . }}-agent-upload
+  namespace: {{ .Values.namespace }}
+  labels:
+    {{- include "chart.labels" . | nindent 4 }}
+  # Общие аннотации и аннотации загрузки сливаются (вторые сильнее): ключ,
+  # заданный в обоих, иначе дал бы повторяющийся ключ YAML. Издатель
+  # cert-manager здесь не ставится: сертификат тем же tlsSecretName уже
+  # выпускает основной Ingress, второй спорил бы с ним за один Certificate.
+  annotations:
+    {{- $ann := mergeOverwrite (deepCopy (default (dict) .Values.ingress.annotations)) .Values.ingress.uploadAnnotations }}
+    {{- $_ := unset $ann "cert-manager.io/cluster-issuer" }}
+    {{- toYaml $ann | nindent 4 }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- if .Values.ingress.tlsSecretName }}
+  tls:
+    - hosts:
+        - {{ .Values.ingress.host | quote }}
+      secretName: {{ .Values.ingress.tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ .Values.ingress.host | quote }}
+      http:
+        paths:
+          - path: /api/v1/settings/agent-update/releases
+            pathType: Exact
+            backend:
+              service:
+                name: alatyr-server
+                port:
+                  number: 8090
+          - path: /api/v1/settings/agent-update/releases/bundle
+            pathType: Exact
+            backend:
+              service:
+                name: alatyr-server
+                port:
+                  number: 8090
+{{- end }}
 {{- end }}
