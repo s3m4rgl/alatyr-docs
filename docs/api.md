@@ -429,7 +429,7 @@ Kubernetes](k8s/setup.md#шаг-4-заведите-кластеры-в-реес�
 |---|---|
 | `GET /api/v1/settings/system` | Системные настройки |
 | `PUT /api/v1/settings/system` | Изменить системные настройки |
-| `GET /api/v1/settings/issuers` | Удостоверяющие центры целей (по одному профилю на цель) |
+| `GET /api/v1/settings/issuers` | Издатели целей: какой УЦ подписывает каждую цель (по одному профилю на цель) |
 | `GET /api/v1/settings/issuers/{purpose}` | Профиль УЦ одной цели |
 | `PUT /api/v1/settings/issuers/{purpose}` | Создать или изменить профиль УЦ цели |
 | `POST /api/v1/settings/issuers/{purpose}/test-connection` | Проверить соединение с УЦ цели |

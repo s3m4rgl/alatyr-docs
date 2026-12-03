@@ -1,22 +1,38 @@
 Alatyr {{ .Chart.AppVersion }} установлен в пространство имён {{ .Values.namespace }}.
 
-ЧТО СДЕЛАТЬ СРАЗУ — без этих трёх шагов установка работать не будет.
+ЧТО СДЕЛАТЬ СРАЗУ — без этих шагов установка работать не будет.
 
-1. НАПРАВИТЬ ЦЕЛИ В ИХ ИЗДАТЕЛЕЙ.
-   Чарт задаёт только запасной путь (VAULT_PKI_MOUNT={{ .Values.vault.pkiMount }}).
-   Какая цель куда ходит — запись в базе, и её делают в админке:
+1. ПРОВЕРИТЬ ПРОФИЛИ ИЗДАТЕЛЕЙ.
+   Задача {{ include "chart.fullname" . }}-issuers-init уже направила цели в их
+   издателей (запись в базе; профиль, настроенный администратором, она не
+   трогает):
 
-     wifi       -> pki_wifi       / alatyr
      user_mtls  -> pki_user_mtls  / user-mtls
      k8s        -> pki_k8s        / k8s
-     ssh        -> ssh-client-signer / ssh-user
+     ssh        -> ssh-client-signer / ssh-user  (список «Кто допущен» пуст —
+                   вход запрещён всем, пока вы его не заполните)
+     vpn        -> pki_vpn        / vpn
+     wifi       -> VAULT_PKI_MOUNT={{ .Values.vault.pkiMount }} / {{ .Values.vault.pkiRole }} из values
+     ad_logon   -> только SCEP/ADCS: Vault PKI не выпускает расширение SID
+                   (KB5014754), без которого домен не примет вход по карте.
 
-   Без этого заявки уедут в vault_failed.
+   Адрес Vault ({{ .Values.vault.addr }}) и учётку сервера профили получают
+   при первом обращении к ним — для этого в Secret
+   {{ .Values.secrets.existingSecret }} обязателен ключ scep-enc-key (64 hex-символа,
+   openssl rand -hex 32). Без него задача issuers-init отказывает, а
+   проверка перед обновлением не пускает helm upgrade. Ключ добавлен после
+   установки — перезапустите сервер: перенос выполнится при старте.
+
+   Проверить: «Настройки» → «Цели выдачи» → «Проверить соединение» у каждой
+   цели — три зелёных шага.
+
+   Точки монтирования и роли должны быть в вашем Vault (OWN-VAULT.md набора).
+   Без них заявки уедут в vault_failed.
 
    ВАЖНО: у wifi и user_mtls ОБЯЗАН быть РАЗНЫЙ издатель. Оба сертификата
    несут одинаковый CN, и приёмник различает их только по издателю — иначе
    машинный сертификат, подписываемый молча, заменяет пользовательский,
-   который выдаётся под PIN или биометрию. Замеры: docs/MTLS-RELYING-PARTY.md.
+   который выдаётся под PIN или биометрию.
 
 2. СМЕНИТЬ ПАРОЛЬ ПЕРВОГО АДМИНИСТРАТОРА и убрать ключи local-admin-* из
    Secret: они нужны только на первый запуск, пока таблица пользователей пуста.
@@ -27,6 +43,48 @@ Alatyr {{ .Chart.AppVersion }} установлен в пространство 
 
    Строка «Vault auth is not configured» означает, что ключи в Secret названы
    не так, как ждёт чарт (vault-role-id / vault-secret-id при auth=approle).
+
+{{- $cors := include "alatyr.corsOrigins" . }}
+4. АДРЕС АДМИНКИ И СПИСОК ИСТОЧНИКОВ (CORS).
+{{- if $cors }}
+   Сервер принимает запросы админки с адресов: {{ $cors }}
+   Открываете админку по другому адресу (туннель, port-forward, NodePort) —
+   допишите его в server.corsOrigins и выполните helm upgrade: с адреса не из
+   списка сервер отвергает вход по Origin.
+{{- else }}
+   ВНИМАНИЕ: список пуст — ни server.corsOrigins, ни ingress.host не заданы.
+   Сервер отвергнет вход в админку по Origin с любого адреса. Задайте адрес,
+   по которому будете её открывать, например для port-forward:
+
+     kubectl -n {{ .Values.namespace }} port-forward svc/{{ include "chart.fullname" . }}-frontend 8080:8080
+     helm upgrade {{ .Release.Name }} <чарт> --reuse-values --set server.corsOrigins=http://localhost:8080
+{{- end }}
+{{- if and .Values.ingress.enabled (not .Values.server.trustedProxies) }}
+
+ВНИМАНИЕ: ingress включён, а server.trustedProxies пуст. Keyholder (ключи
+агентов, /api/v1/keyholder/*) будет отвечать 403 keyholder_requires_tls:
+ingress ведёт /api на голый http сервера, и заголовок X-Forwarded-Proto:
+https сервер учитывает только от адресов из server.trustedProxies.
+Впишите адреса подов ingress-контроллера (kubectl get pods -n <пространство
+ingress> -o wide) в форме CIDR с маской /32 и выполните helm upgrade:
+
+  helm upgrade {{ .Release.Name }} <чарт> --reuse-values --set 'server.trustedProxies=10.42.1.7/32\,10.42.2.9/32'
+
+Голый адрес без /32 (у IPv6 — /128) сервер при старте отвергает. Адрес пода меняется при
+его пересоздании — тогда снова 403: впишите новые адреса. Весь
+диапазон подов кластера не вписывайте без сетевой политики, закрывающей
+server:8090 для всех, кроме ingress: иначе заголовки X-Forwarded-*
+признаются от любого пода, и требование TLS перестаёт действовать. Ingress
+должен ставить X-Forwarded-Proto: https (ingress-nginx ставит сам; для прочих
+контроллеров — проверить).
+{{- end }}
+{{- if and .Values.ingress.enabled (not .Values.ingress.tlsSecretName) }}
+
+ВНИМАНИЕ: ingress без TLS (ingress.tlsSecretName пуст). Keyholder по http
+через ingress не работает вовсе: ingress поставит X-Forwarded-Proto: http,
+и сервер ответит 403 keyholder_requires_tls. Задайте TLS-секрет
+(ingress.tlsSecretName) или отключите ingress.
+{{- end }}
 
 {{- if eq .Values.postgres.mode "embedded" }}
 
@@ -54,4 +112,46 @@ WaitForFirstConsumer (так устроен local-path в k3s), PVC под ре�
 ВНИМАНИЕ: реплик сервера {{ .Values.server.replicas }}. Поллинг SCEP рассчитан
 на одну реплику, ограничение частоты между репликами не общее — вы это
 признали параметром acknowledgeMultiReplicaLimits.
+{{- end }}
+{{- if and .Release.IsUpgrade (.Values.upgradeCheck | default dict).skipReadiness (ne (include "alatyr.installedLine" .) (include "alatyr.upgradeGateLine" .)) }}
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!  ВНИМАНИЕ: обновление прошло БЕЗ отчёта готовности
+!!  (upgradeCheck.skipReadiness=true). Всё, что в нём стояло, на
+!!  {{ include "alatyr.upgradeGateLine" . }} не работает:
+!!    - агенты на http или с первым доверием без отпечатка CA — без связи
+!!      с сервером, их переустанавливают с https и ALATYR_CA_FINGERPRINT;
+!!    - сети без имени RADIUS-сервера — без профиля 802.1X;
+!!    - хосты sshd без проверки подписи Keyholder — без входа по SSH.
+!!  Вернуть прежнее можно только откатом вместе с базой из копии, снятой
+!!  ДО обновления. Значение снимите: helm upgrade ... --set
+!!  upgradeCheck.skipReadiness=false
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+{{- end }}
+{{- /* Только по values: чарт не знает, есть ли в Secret ключи входа хука
+     (чтение Secret из шаблона пусто в template, в чужом namespace не то,
+     без прав — Forbidden роняет upgrade) и истекла ли лицензия. Поэтому тексты условные и при
+     обоих флагах не противоречат друг другу. Ссылки на журнал хука нет: успешная
+     задача хука удаляется сразу (hook-succeeded), читать было бы нечего. */}}
+{{- $gate := and .Release.IsUpgrade (ne (include "alatyr.installedLine" .) (include "alatyr.upgradeGateLine" .)) }}
+{{- $uc := .Values.upgradeCheck | default dict }}
+{{- if and $gate $uc.skipReadiness }}
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!  ЛИЦЕНЗИЯ: отчёт готовности пропущен. Если в Secret
+!!  {{ .Values.secrets.existingSecret }} нет ключей входа хука (upgrade-check-email и
+!!  upgrade-check-password или upgrade-token), лицензия НЕ проверялась.
+!!  Проверьте «Лицензию» в админке.
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+{{- end }}
+{{- if and $gate $uc.acceptExpiredLicense }}
+
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+!!  ЛИЦЕНЗИЯ: истёкшая лицензия пропускается подтверждением
+!!  (upgradeCheck.acceptExpiredLicense=true). Если лицензия истекла и была
+!!  платной — после 30 дней льготы выдача сертификатов и вход по
+!!  ssh-ключам на {{ include "alatyr.upgradeGateLine" . }} остановятся. Активируйте действующую
+!!  лицензию в админке («Лицензия»). Значение снимите: helm upgrade ...
+!!  --set upgradeCheck.acceptExpiredLicense=false
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 {{- end }}

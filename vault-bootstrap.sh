@@ -26,11 +26,11 @@ WIFI_TTL="${VAULT_CERT_TTL_HOURS:-26280}h"
 
 say() { echo "[bootstrap] $*"; }
 
-# Домены организации — то единственное, что роль вообще проверяет. Без них
+# Ваши домены — то единственное, что роль вообще проверяет. Без них
 # сузить её нечем, поэтому запуск прекращается с внятным сообщением, а не
 # заводит роль «на любое имя» молча.
 if [ -z "${ALATYR_PKI_ALLOWED_DOMAINS:-}" ]; then
-    say "не задан ALATYR_PKI_ALLOWED_DOMAINS (домены организации, через запятую)."
+    say "не задан ALATYR_PKI_ALLOWED_DOMAINS (ваши домены, через запятую)."
     say "Роль Vault — второй рубеж проверки имени после сервера; без списка"
     say "доменов сузить её нечем, а роль «на любое имя» в проде недопустима"
     say "(README, раздел «Продовая роль Vault PKI»)."
@@ -76,7 +76,7 @@ if [ "$(field initialized)" != "true" ]; then
 [bootstrap]
 [bootstrap] Что сделать СЕЙЧАС, а не потом:
 [bootstrap]   1. docker compose cp vault-bootstrap:/vault/keys/init.json ./
-[bootstrap]      и убрать копию в хранилище секретов организации;
+[bootstrap]      и убрать копию в ваше хранилище секретов;
 [bootstrap]   2. решить, оставлять ли файл в томе. Без него стек не поднимется
 [bootstrap]      сам после перезапуска — Vault останется запечатанным, и
 [bootstrap]      распечатывать его придётся руками:
@@ -112,10 +112,9 @@ export VAULT_TOKEN
 # ── 4. PKI ──────────────────────────────────────────────────────────────────
 # Структура повторяет scripts/vault-dev-setup.sh: корень НИЧЕГО не выписывает,
 # у каждой цели свой промежуточный. Это не стилистика: цели wifi и user_mtls
-# несут одинаковый CN, и приёмник различает их ТОЛЬКО по издателю. Пока обе
-# выписывались одним корнем, машинный сертификат, подписываемый молча, был
-# годной заменой пользовательскому, который выдаётся под PIN или биометрию
-# (замеры — docs/MTLS-RELYING-PARTY.md).
+# несут одинаковый CN, и приёмник различает их ТОЛЬКО по издателю. Если обе
+# выписывать одним корнем, машинный сертификат, подписываемый молча, станет
+# годной заменой пользовательскому, который выдаётся под PIN или биометрию.
 enable_mount() { # enable_mount <path> <max-ttl>
     vault secrets list -format=json | grep -q "\"$1/\"" || vault secrets enable -path="$1" pki >/dev/null
     vault secrets tune -max-lease-ttl="$2" "$1" >/dev/null
@@ -159,7 +158,7 @@ intermediate pki_k8s       "${K8S_CA_CN:-Alatyr Kubernetes Issuing CA}"
 intermediate pki_vpn       "${VPN_CA_CN:-Alatyr VPN Issuing CA}"
 
 # Роли СУЖЕНЫ (README, «Продовая роль Vault PKI»): allow_any_name=false,
-# enforce_hostnames=true, домены организации обязательны.
+# enforce_hostnames=true, ваши домены обязательны.
 say "роль pki_wifi/alatyr"
 vault write pki_wifi/roles/alatyr \
     allowed_domains="$ALATYR_PKI_ALLOWED_DOMAINS" \

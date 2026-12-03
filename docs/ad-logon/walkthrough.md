@@ -18,7 +18,7 @@ SID»](identity.md).
     Домен — `corp.example` (NetBIOS `CORP`), контроллер домена и УЦ —
     `dc01.corp.example`, сервер Alatyr — `alatyr.corp.example`, машина, на
     которую входят по RDP, — `rdp01.corp.example`, сотрудник —
-    `ivanov@corp.example`. Подставьте свои.
+    `ivanov@corp.example`. Подставьте ваши значения.
 
 ## Шаг 1. Требования и схема
 

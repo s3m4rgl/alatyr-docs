@@ -1,10 +1,9 @@
-# Alatyr — продовый чарт.
+# Alatyr — рабочий чарт.
 #
-# Соседний чарт `alatyr-demo` — демонстрационный: Vault в режиме `-dev`
-# (в памяти), секреты открытым текстом в values, и CronJob, который каждые
-# четыре часа ОЧИЩАЕТ все таблицы приложения. Этот чарт не является его
-# настройкой: у него другие умолчания и нет ни одного из перечисленных
-# механизмов.
+# Встроенное или внешнее — как в наборе развёртывания: база — `postgres.mode`
+# (external — ваша, embedded — под в релизе), Vault и провайдер входа —
+# всегда ваши (`vault.addr`, `keycloak.url`). Корни ваших УЦ (TLS базы,
+# TLS Vault) — ConfigMap в `trust.existingConfigMap`.
 #
 # Обязательное к заданию — четыре пункта, и без них релиз не установится:
 #   1. образы (image.server / image.frontend) в вашем registry;
@@ -16,13 +15,9 @@
 namespace: alatyr
 
 image:
-  # Публичные образы в Docker Hub. Если в вашем контуре нет выхода наружу —
-  # перелейте их в свой реестр (skopeo copy) и подставьте его адрес сюда.
-  server: s3m4rgl/alatyr-server
-  frontend: s3m4rgl/alatyr-frontend
-  # Тег обязателен: плавающего `latest` у нас нет намеренно — он однажды отдал
-  # сборку месячной давности, и обнаружилось это уже у заказчика. Версию берите
-  # из релизных заметок.
+  # Образы Docker Hub или их копия в вашем реестре; тег один для обоих.
+  server: ""      # например s3m4rgl/alatyr-server или registry.corp.example/alatyr/server
+  frontend: ""    # например s3m4rgl/alatyr-frontend или registry.corp.example/alatyr/frontend
   tag: ""
   pullPolicy: IfNotPresent
   pullSecrets: []
@@ -34,6 +29,12 @@ image:
 #
 # Ожидаемые ключи:
 #   local-jwt-secret       — HS256, >=32 байт (openssl rand -hex 32)
+#   scep-enc-key           — 64 hex-символа (openssl rand -hex 32): ключ
+#                            шифрования секретов в настройках издателей.
+#                            Нужен всем установкам: без него сервер не
+#                            переносит адрес и учётку Vault в профили целей
+#                            (user_mtls, vpn, k8s, ssh), а секреты из
+#                            админки не переживают рестарт пода
 #   webhook-enc-key        — 64 hex-символа, если включены вебхуки
 #   local-admin-email      — первый администратор (можно убрать после входа)
 #   local-admin-password   — его пароль
@@ -48,9 +49,9 @@ secrets:
 # ── Vault ──────────────────────────────────────────────────────────────────
 # Чарт ожидает ГОТОВЫЙ Vault и внутри себя его не поднимает.
 #
-# Если удостоверяющего центра ещё нет, начните с
-# docker/docker-compose.selfhosted.yml (docs/SELFHOSTED-CA.md): там встроенный
-# Vault с файловым хранилищем, инициализацией и распечатыванием. Поднимать УЦ
+# Если удостоверяющего центра ещё нет, начните с набора развёртывания из
+# выпуска (alatyr-deploy-<версия>.tar.gz): там встроенный Vault с
+# хранилищем, инициализацией и распечатыванием. Поднимать УЦ
 # внутри этого чарта сознательно не стали — Vault в кластере это отдельная
 # установка со своим хранилищем, распечатыванием и резервными копиями, и
 # делать её «попутно» значит спрятать её от того, кто за неё отвечает.
@@ -70,7 +71,8 @@ postgres:
   #                            это не отказоустойчивая установка.
   mode: external
 
-  # Всё ниже действует только при mode: embedded.
+  # Всё ниже действует только при mode: embedded (образ засева профилей
+  # издателей — отдельно, issuersInit.image).
   image: postgres:15
   db: alatyr
   user: wifi_cert
@@ -87,6 +89,24 @@ postgres:
       size: 20Gi
       storageClassName: ""
 
+# ── Засев профилей издателей ───────────────────────────────────────────────
+# Хук post-install/post-upgrade (задача <релиз>-issuers-init) вставляет
+# профили целей user_mtls, vpn, k8s и ssh, если их ещё нет (то же, что
+# служба issuers-init набора docker compose). Нужен клиент psql и bash.
+issuersInit:
+  # Образ с psql и bash, работающий от UID 999. По умолчанию — debian-вариант
+  # официального postgres:15 (не alpine: в нём нет bash). В закрытом контуре
+  # зеркалируйте postgres:15 в свой реестр и укажите здесь его адрес —
+  # независимо от postgres.mode: при external задача тоже нужна.
+  # Строку database-url читает psql (libpq): параметры, которые понимает
+  # только pgx (pool_max_conns и подобные), psql отвергает — держите в ней
+  # только параметры libpq (sslmode, sslrootcert, connect_timeout...).
+  image: postgres:15
+  # Сколько секунд ждать миграций и готовности сервера, прежде чем отказать
+  # с последней ошибкой. Срок пода — это окно плюс 100 с. Окно helm
+  # (--timeout) должно его покрывать: install/upgrade — с --timeout 20m.
+  waitSeconds: 1100
+
 # ── Сервер ─────────────────────────────────────────────────────────────────
 server:
   replicas: 1
@@ -96,17 +116,77 @@ server:
   # ни то, ни другое; оно лишь отличает осознанное решение от невнимательности.
   acknowledgeMultiReplicaLimits: false
   logLevel: info
+  # Адреса, с которых открывают админку, через запятую (http(s)://хост[:порт]).
+  # Адрес ingress (ingress.host) чарт добавляет сам. Всё остальное — туннель,
+  # port-forward, NodePort, балансировщик под другим именем — впишите сюда:
+  # с адреса не из списка сервер отвергает запросы админки по Origin.
+  # Пример: "http://localhost:30080,https://alatyr.example.com"
   corsOrigins: ""
-  trustedProxies: ""      # CIDR тех прокси, чьему X-Forwarded-For верим
+  # Адреса тех прокси, чьим X-Forwarded-For / X-Forwarded-Proto верим. При
+  # включённом ingress сюда — адреса ПОДОВ INGRESS-КОНТРОЛЛЕРА, и только их:
+  # ingress ведёт /api на голый http сервера, и без этого Keyholder (ключи
+  # агентов) отвечает 403 keyholder_requires_tls. Формат — CIDR через
+  # запятую, у отдельного адреса маска /32 (голый адрес сервер при старте
+  # отвергает): "10.42.1.7/32,10.42.2.9/32" (в --set запятую экранировать:
+  # \,). Адрес пода меняется при его пересоздании — тогда снова 403:
+  # впишите новые адреса и повторите helm upgrade. НЕ вписывайте весь
+  # диапазон подов кластера (например 10.42.0.0/16): тогда заголовки
+  # X-Forwarded-Proto и X-Forwarded-For признаются от любого пода кластера,
+  # и требование TLS перестаёт действовать. Если адреса подов
+  # ingress не постоянны — закройте server:8090 сетевой политикой
+  # (NetworkPolicy: вход только из пространства имён ingress-контроллера) и
+  # лишь тогда указывайте диапазон. Ingress должен ставить
+  # X-Forwarded-Proto: https (ingress-nginx ставит сам; прочие — проверить).
+  # Под IPv6 у отдельного адреса маска /128: "fd00:42::7/128". Сеть шире /8
+  # (IPv4) или /32 (IPv6) сервер при старте отвергает.
+  trustedProxies: ""
   webhooksEnabled: false
   remoteLogsEnabled: false
   extraEnv: []
+  # Пакеты агента, загруженные в админке («Обновление агентов»): том для
+  # хранения и раздачи (источник «этот сервер»). Включено по умолчанию — как в
+  # docker-compose: без ручного env+объёма раздача пакетов с сервера работает.
+  #
+  # storage — где лежат пакеты:
+  #   pvc      (по умолчанию) — чарт создаёт PVC <релиз>-agent-packages
+  #            (size, storageClassName, ReadWriteOnce). Переживает
+  #            пересоздание пода. Под с таким томом обновляется стратегией
+  #            Recreate: RWO-том не подключить к двум подам на разных узлах.
+  #   emptyDir — ТОЛЬКО явным выбором: пакеты живут подом и пропадают при его
+  #            пересоздании (загрузить выпуск заново). Ограничен sizeLimit;
+  #            квота storeMaxMB обязательна — Statfs в emptyDir видит диск
+  #            узла, а не sizeLimit, и без квоты переполнение выселит под.
+  # Несколько реплик — только с готовым общим томом ReadWriteMany:
+  # persistentVolumeClaim.enabled=true + claimName (storage тогда не важен).
+  agentPackages:
+    enabled: true
+    storage: pvc                # pvc | emptyDir
+    size: "8Gi"                 # размер PVC, который создаёт чарт
+    storageClassName: ""        # "" — класс по умолчанию в кластере
+    sizeLimit: "8Gi"            # sizeLimit emptyDir (только storage: emptyDir)
+    maxMB: 512                  # -> ALATYR_AGENT_PACKAGE_MAX_MB (потолок одного пакета)
+    # -> ALATYR_AGENT_PACKAGE_STORE_MAX_MB: квота всех пакетов на томе (0 — без
+    # квоты, только свободное место тома). 7168 оставляет запас на томе 8Gi
+    # под одновременные загрузки. Меняя size/sizeLimit — меняйте и её.
+    storeMaxMB: 7168
+    bundleMaxMB: 2048           # -> ALATYR_AGENT_BUNDLE_MAX_MB (тело «выпуска одним действием»)
+    # Группа, которой kubelet отдаёт том (pod securityContext.fsGroup): 101 —
+    # группа appgroup образа сервера. Без неё на PVC с корнем root:root сервер
+    # не может писать пакеты.
+    fsGroup: 101
+    persistentVolumeClaim:
+      enabled: false            # true + claimName — готовый общий том (несколько реплик)
+      claimName: ""
   resources:
     requests: { cpu: 100m, memory: 256Mi }
     limits:   { memory: 1Gi }
 
 frontend:
   replicas: 1
+  # nginx админки слушает и IPv6 (`listen [::]:8080`) — нужно кластерам
+  # IPv6-only и dual-stack с IPv6 первым. false — только для узлов, где IPv6
+  # выключен в ядре (ipv6.disable=1): там nginx не откроет такой сокет.
+  listenIPv6: true
   resources:
     requests: { cpu: 50m, memory: 64Mi }
     limits:   { memory: 256Mi }
@@ -118,6 +198,43 @@ keycloak:
   # Секрет клиента — ключ keycloak-client-secret в том же Secret.
   clientSecretKey: keycloak-client-secret
 
+# ── Корни ваших УЦ ─────────────────────────────────────────────────────────
+# ConfigMap с PEM-файлами (TLS вашей базы, TLS вашего Vault, ЦС домена):
+# монтируется в под сервера только на чтение в /etc/alatyr/trust — путь тот
+# же, что в наборе развёртывания. Ссылаться на файлы:
+#   vault.caCertPath: /etc/alatyr/trust/vault-ca.pem
+#   database-url в Secret: ...?sslmode=verify-full&sslrootcert=/etc/alatyr/trust/db-ca.pem
+# Пусто — ничего не монтируется.
+trust:
+  existingConfigMap: ""
+
+# ── Автоотзыв прежнего сертификата ad_logon в AD CS ─────────────────────────
+# Выключен по умолчанию: после смены PIN прежний сертификат помечается
+# отозванным только в Alatyr, номер для ручного отзыва в УЦ показывает
+# админка. Включённый — сервер отзывает прежний сертификат в AD CS через
+# WinRM хоста УЦ сам, и только после того, как агент подтвердил установку
+# нового. Права учётки, обязательная проверка до включения и смысл полей —
+# в документации выпуска (набор развёртывания, README «Первые шаги после
+# запуска», шаг 8).
+#
+# Пароль учётки — ключ adcs-revoke-password в Secret из
+# secrets.existingSecret (значения в values нет намеренно). Корень HTTPS
+# WinRM хоста УЦ — файл в ConfigMap trust.existingConfigMap, путь
+# /etc/alatyr/trust/<файл>. Обязателен caCertPath или tlsSpkiSha256 (лучше
+# оба); без обоих чарт не установится.
+adcsRevoke:
+  enabled: false
+  winrmUrl: ""          # https://ca.corp.example:5986/wsman — WinRM на САМОМ хосте УЦ
+  # Обратная косая черта: в values — в одинарных кавычках как есть
+  # ('ca.corp.example\Corp Issuing CA'), в --set — удвоенной (helm считает
+  # её экранированием).
+  caConfig: ""          # строка УЦ, как в certutil -config
+  user: ""              # 'CORP\svc-alatyr-revoke' или svc-alatyr-revoke@corp.example
+  caCertPath: ""        # /etc/alatyr/trust/adcs-winrm-root.pem
+  tlsSpkiSha256: ""     # пин ключа слушателя WinRM, 64 hex
+  maxAttempts: 8
+  passwordSecretKey: adcs-revoke-password
+
 ingress:
   enabled: false
   className: ""
@@ -125,6 +242,50 @@ ingress:
   clusterIssuer: ""
   tlsSecretName: ""
   annotations: {}
+  # Загрузка выпусков агента (пакет до 512 МиБ, выпуск всех ОС одним
+  # действием до 2048 МиБ) идёт отдельным Ingress на два точных пути: у
+  # ingress-nginx потолок тела по умолчанию 1 МиБ, и загрузка получала бы
+  # 413. Аннотации ниже — для ingress-nginx; для другого контроллера впишите
+  # его аналоги (потолок тела, потоковая передача, таймауты). {} — отдельного
+  # Ingress нет, пути идут общим /api. Этот Ingress, как и общий /api, ведёт
+  # прямо на сервер: адрес администратора в аудите загрузки берётся из
+  # X-Forwarded-For только от адресов server.trustedProxies.
+  uploadAnnotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "2100m"
+    nginx.ingress.kubernetes.io/proxy-request-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "900"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "900"
+
+# ── Проверка перед обновлением на 1.7 ──────────────────────────────────────
+# `helm upgrade` на 1.7 поверх 1.6.x запускает хук (задача <релиз>-upgrade-check
+# из образа сервера новой версии): сервер обязан быть 1.6.1, а его отчёт
+# готовности — пустым. Иначе обновление останавливается до замены чего бы то
+# ни было, причина — `kubectl -n <ns> logs job/<релиз>-upgrade-check`.
+#
+# Отчёт читается от имени администратора — СВОИМИ ключами хука в том же
+# Secret, которые сервер не читает: upgrade-check-email и
+# upgrade-check-password (пароль текущий) либо upgrade-token — значение
+# cookie alatyr_access из браузера, вошедшего в админку (живёт недолго).
+# Добавьте их перед обновлением и удалите после. Ключи local-admin-* хук не
+# берёт: их сервер кладёт себе в окружение. Поверх 1.7 хук только
+# убеждается, что это 1.7.
+#
+# `helm upgrade --reuse-values` берёт values прежнего релиза, а у 1.6.x
+# этого блока нет — обновляйтесь с --reset-then-reuse-values (helm 3.14+)
+# или своим файлом values (-f).
+upgradeCheck:
+  # Обход отчёта готовности — аналог `upgrade-check.sh --skip-readiness`.
+  # ОПАСНО: всё, что стоит в отчёте (агенты на http или без отпечатка CA,
+  # сети без имени RADIUS-сервера, хосты sshd без проверки подписи
+  # Keyholder), после обновления перестаёт работать. Версию (только с 1.6.1)
+  # это не обходит, а лицензию — только когда хуку нечем войти.
+  skipReadiness: false
+  # Истёкшая лицензия подтверждена — аналог `upgrade-check.sh
+  # --accept-expired-license`. Только если истёкшая лицензия была
+  # бесплатной: истёкшую платную 1.7 после 30 льготных дней не
+  # продолжает — выдача и вход по ssh-ключам останавливаются. Действует
+  # только на шаг лицензии.
+  acceptExpiredLicense: false
 
 # Адрес Vault, по которому его видят КЛИЕНТЫ, а не поды. Попадает внутрь
 # выданного сертификата точкой распространения списка отзыва: имя службы

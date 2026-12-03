@@ -1,0 +1,133 @@
+{{- /*
+ПРОВЕРКА ПЕРЕД ОБНОВЛЕНИЕМ НА 1.7.
+
+1.7 удалил переходные режимы 1.6.1: агенты на http, первое доверие без
+отпечатка CA, сети без имени RADIUS-сервера и хосты sshd без проверки
+подписи Keyholder после обновления перестают работать. Набор развёртывания
+(Compose) не обновляется без пустого отчёта готовности (upgrade-check.sh);
+этот хук — то же для чарта. Сети без имени RADIUS-сервера — только
+предупреждение: профиль 802.1X им не выдаётся уже с 1.6.1.
+
+ПОЧЕМУ ХУК pre-upgrade. Отчёт отдаёт только РАБОТАЮЩИЙ сервер 1.6.1 по HTTP,
+а шаблон в сеть не ходит: `fail` из _validate.tpl тут не годится. Хук
+исполняется до замены чего бы то ни было; код ≠ 0 останавливает `helm
+upgrade`, и релиз остаётся на прежней версии. Образ — сервера НОВОЙ версии
+(команда `alatyr-server upgrade-check`): так же, как upgrade-check.sh
+берётся из нового набора.
+
+Только при обновлении (.Release.IsUpgrade): у новой установки проверять
+нечего. Отказ виден так:
+  kubectl -n <ns> logs job/<релиз>-upgrade-check
+Упавшая задача остаётся сутки или до следующей попытки, успешная удаляется.
+Хук ходит к серверу по http внутри кластера (служба alatyr-server:8090) —
+как и ingress; учётные данные хука в сеть кластера уходят открыто.
+
+Значения — с допуском отсутствия ((.Values.upgradeCheck | default dict)):
+при `helm upgrade --reuse-values` values берутся у релиза 1.6.x, где ключа
+upgradeCheck нет.
+*/ -}}
+{{- if .Release.IsUpgrade }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "chart.fullname" . }}-upgrade-check
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/component: upgrade-check
+    {{- include "chart.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: pre-upgrade
+    helm.sh/hook-weight: "-10"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  # Проверка детерминирована: повтор ответил бы то же самое.
+  backoffLimit: 0
+  # Запас на скачивание образа новой версии: сама проверка — секунды.
+  activeDeadlineSeconds: 600
+  # Упавшая задача — свидетельство отказа: живёт сутки (или до следующей
+  # попытки, before-hook-creation), успешная удаляется сразу.
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      annotations:
+        # Сайдкар сетки не даёт задаче завершиться (под ждёт прокси вечно).
+        sidecar.istio.io/inject: "false"
+      labels:
+        app.kubernetes.io/component: upgrade-check
+        {{- include "chart.selectorLabels" . | nindent 8 }}
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      {{- with .Values.image.pullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        # appuser образа сервера: имя пользователя
+        # runAsNonRoot не проверяет — нужен номер.
+        runAsUser: 100
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: upgrade-check
+          image: "{{ .Values.image.server }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - upgrade-check
+            - --server
+            - http://alatyr-server:8090
+            {{- with (include "alatyr.installedLine" .) }}
+            - --installed-line
+            - {{ . | quote }}
+            {{- end }}
+            {{- if (.Values.upgradeCheck | default dict).skipReadiness }}
+            - --skip-readiness
+            {{- end }}
+            {{- if (.Values.upgradeCheck | default dict).acceptExpiredLicense }}
+            - --accept-expired-license
+            {{- end }}
+          env:
+            # Вход администратора — СВОИ ключи хука, которые сервер не читает:
+            # ключ, который отдаётся и серверу (пароль первого входа), остался бы
+            # живым паролем в окружении подов 1.7. Ключи — только на
+            # время обновления (UPGRADE.md, раздел Helm).
+            - name: ALATYR_ADMIN_EMAIL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: upgrade-check-email
+                  optional: true
+            - name: ALATYR_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: upgrade-check-password
+                  optional: true
+            - name: ALATYR_UPGRADE_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: upgrade-token
+                  optional: true
+            # Ключ шифрования настроек издателя: без него 1.7 не переносит
+            # подключение Vault в профили целей — проверка отказывает до
+            # замены чего бы то ни было. optional: отказ — словами в выводе.
+            - name: ALATYR_SCEP_ENC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: scep-enc-key
+                  optional: true
+          # Отказ — в `kubectl describe pod`, а не только в журнале.
+          terminationMessagePolicy: FallbackToLogsOnError
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 128Mi }
+{{- end }}

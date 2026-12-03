@@ -7,8 +7,23 @@ metadata:
   labels:
     app.kubernetes.io/component: server
     {{- include "chart.labels" . | nindent 4 }}
+  {{- if eq (include "alatyr.imageLine" .) "new" }}
+  annotations:
+    # Сервер релиза — код 1.7 (image.tag не ниже 1.7): хук
+    # upgrade-check читает это, чтобы неответ сервера внутри линии 1.7 не
+    # мешал helm upgrade, который его и чинит. Аналог .env.installed-1.7.
+    # Ставится по тегу образа, а не по чарту: чарт 1.7 с закреплённым тегом
+    # 1.6.x пометил бы сервер 1.6 как 1.7.
+    alatyr/upgrade-gate: {{ include "alatyr.upgradeGateLine" . | quote }}
+  {{- end }}
 spec:
   replicas: {{ .Values.server.replicas }}
+  {{- if eq (include "alatyr.agentPackagesVolume" .) "chart-pvc" }}
+  # Том пакетов агента — ReadWriteOnce PVC чарта: при RollingUpdate новый под
+  # на другом узле ждал бы освобождения тома старым (Multi-Attach) вечно.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       app.kubernetes.io/component: server
@@ -19,6 +34,13 @@ spec:
         app.kubernetes.io/component: server
         {{- include "chart.selectorLabels" . | nindent 8 }}
     spec:
+      {{- if .Values.server.agentPackages.enabled }}
+      # Том пакетов агента пишется пользователем образа (appuser, группа
+      # appgroup 101): kubelet отдаёт том группе fsGroup.
+      securityContext:
+        fsGroup: {{ .Values.server.agentPackages.fsGroup }}
+        fsGroupChangePolicy: OnRootMismatch
+      {{- end }}
       {{- with .Values.image.pullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -49,6 +71,17 @@ spec:
         - name: server
           image: "{{ .Values.image.server }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # Пользователь образа — appuser (100:101); прав сверх этого серверу
+          # не нужно.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 100
+            runAsGroup: 101
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            seccompProfile:
+              type: RuntimeDefault
           ports:
             - containerPort: 8090
           env:
@@ -64,21 +97,30 @@ spec:
                   name: {{ .Values.secrets.existingSecret }}
                   key: database-url
             {{- else }}
-            - name: POSTGRES_PASSWORD
+            # Строку подключения сервер собирает из составных частей и сам
+            # экранирует пароль: пароль из Secret можно задавать любой,
+            # подбирать его под форму URL (`/`, `?`, `#`, пробел) не нужно.
+            - name: ALATYR_DB_PASSWORD
               valueFrom:
                 secretKeyRef:
                   name: {{ .Values.secrets.existingSecret }}
                   key: postgres-password
-            # $(POSTGRES_PASSWORD) подставляется текстово и только если
-            # переменная объявлена ВЫШЕ по списку — см. строку над этой.
-            - name: ALATYR_DB_URL
-              value: "postgres://{{ .Values.postgres.user }}:$(POSTGRES_PASSWORD)@{{ include "chart.fullname" . }}-postgres:5432/{{ .Values.postgres.db }}?sslmode=disable"
+            - name: ALATYR_DB_HOST
+              value: "{{ include "chart.fullname" . }}-postgres"
+            - name: ALATYR_DB_PORT
+              value: "5432"
+            - name: ALATYR_DB_USER
+              value: {{ .Values.postgres.user | quote }}
+            - name: ALATYR_DB_NAME
+              value: {{ .Values.postgres.db | quote }}
+            - name: ALATYR_DB_SSLMODE
+              value: "disable"
             {{- end }}
 
             - name: ALATYR_LOG_LEVEL
               value: {{ .Values.server.logLevel | quote }}
             - name: ALATYR_CORS_ORIGINS
-              value: {{ .Values.server.corsOrigins | quote }}
+              value: {{ include "alatyr.corsOrigins" . | quote }}
             {{- if .Values.server.trustedProxies }}
             - name: ALATYR_TRUSTED_PROXIES
               value: {{ .Values.server.trustedProxies | quote }}
@@ -134,6 +176,19 @@ spec:
             - name: ALATYR_REMOTE_LOGS_ENABLED
               value: {{ .Values.server.remoteLogsEnabled | quote }}
 
+            # Ключ шифрования секретов в настройках издателей (токены, Secret ID,
+            # пароли SCEP). Без него сервер берёт ключ на один запуск: секреты,
+            # сохранённые в админке, после рестарта не расшифровать, а перенос
+            # подключения Vault в профили целей (засев issuers-init) отложен.
+            # optional — чтобы обновление релиза без ключа не роняло под;
+            # предупреждение — в NOTES.
+            - name: ALATYR_SCEP_ENC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: scep-enc-key
+                  optional: true
+
             - name: VAULT_ADDR
               value: {{ .Values.vault.addr | quote }}
             {{- if eq .Values.vault.auth "approle" }}
@@ -164,6 +219,46 @@ spec:
               value: {{ .Values.vault.pkiRole | quote }}
             - name: VAULT_CERT_TTL_HOURS
               value: {{ .Values.vault.certTTLHours | quote }}
+            {{- if .Values.adcsRevoke.enabled }}
+            # Автоотзыв в AD CS. Пароль учётки — из Secret: в манифесте и в
+            # `helm get values` его нет.
+            - name: ALATYR_ADCS_REVOKE_ENABLED
+              value: "true"
+            - name: ALATYR_ADCS_REVOKE_WINRM_URL
+              value: {{ .Values.adcsRevoke.winrmUrl | quote }}
+            - name: ALATYR_ADCS_REVOKE_CA_CONFIG
+              value: {{ .Values.adcsRevoke.caConfig | quote }}
+            - name: ALATYR_ADCS_REVOKE_USER
+              value: {{ .Values.adcsRevoke.user | quote }}
+            - name: ALATYR_ADCS_REVOKE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.secrets.existingSecret }}
+                  key: {{ .Values.adcsRevoke.passwordSecretKey }}
+            {{- with .Values.adcsRevoke.caCertPath }}
+            - name: ALATYR_ADCS_REVOKE_CA_CERT_PATH
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.adcsRevoke.tlsSpkiSha256 }}
+            - name: ALATYR_ADCS_REVOKE_TLS_SPKI_SHA256
+              value: {{ . | quote }}
+            {{- end }}
+            - name: ALATYR_ADCS_REVOKE_MAX_ATTEMPTS
+              value: {{ .Values.adcsRevoke.maxAttempts | quote }}
+            {{- end }}
+            {{- if .Values.server.agentPackages.enabled }}
+            # Пакеты агента из админки (источник «этот сервер»): том для
+            # хранения и раздачи. Включено по умолчанию — как в docker-compose:
+            # без этого раздача пакетов с сервера невозможна.
+            - name: ALATYR_AGENT_PACKAGE_DIR
+              value: "/var/lib/alatyr/agent-packages"
+            - name: ALATYR_AGENT_PACKAGE_MAX_MB
+              value: {{ .Values.server.agentPackages.maxMB | quote }}
+            - name: ALATYR_AGENT_PACKAGE_STORE_MAX_MB
+              value: {{ .Values.server.agentPackages.storeMaxMB | quote }}
+            - name: ALATYR_AGENT_BUNDLE_MAX_MB
+              value: {{ .Values.server.agentPackages.bundleMaxMB | quote }}
+            {{- end }}
             {{- with .Values.server.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -182,3 +277,65 @@ spec:
             periodSeconds: 15
           resources:
             {{- toYaml .Values.server.resources | nindent 12 }}
+          # volumeMounts/volumes поднимаются независимо: и корни УЦ (trust), и
+          # пакеты агента (agentPackages) могут быть заданы по отдельности.
+          # Если оба выключены — ключей нет вовсе (как до пакетов).
+          {{- if or .Values.trust.existingConfigMap .Values.server.agentPackages.enabled }}
+          volumeMounts:
+            {{- if .Values.trust.existingConfigMap }}
+            - name: trust
+              mountPath: /etc/alatyr/trust
+              readOnly: true
+            {{- end }}
+            {{- if .Values.server.agentPackages.enabled }}
+            - name: agent-packages
+              mountPath: /var/lib/alatyr/agent-packages
+            {{- end }}
+          {{- end }}
+      {{- if or .Values.trust.existingConfigMap .Values.server.agentPackages.enabled }}
+      volumes:
+        {{- if .Values.trust.existingConfigMap }}
+        - name: trust
+          configMap:
+            name: {{ .Values.trust.existingConfigMap }}
+        {{- end }}
+        {{- if .Values.server.agentPackages.enabled }}
+        - name: agent-packages
+          {{- if .Values.server.agentPackages.persistentVolumeClaim.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.server.agentPackages.persistentVolumeClaim.claimName }}
+          {{- else if eq .Values.server.agentPackages.storage "pvc" }}
+          persistentVolumeClaim:
+            claimName: {{ include "chart.fullname" . }}-agent-packages
+          {{- else }}
+          emptyDir:
+            {{- if .Values.server.agentPackages.sizeLimit }}
+            sizeLimit: {{ .Values.server.agentPackages.sizeLimit | quote }}
+            {{- end }}
+          {{- end }}
+        {{- end }}
+      {{- end }}
+{{- if eq (include "alatyr.agentPackagesVolume" .) "chart-pvc" }}
+---
+# Том пакетов агента (server.agentPackages.storage: pvc). helm uninstall
+# его не удаляет (resource-policy: keep): загруженные выпуски переживают
+# переустановку релиза.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "chart.fullname" . }}-agent-packages
+  namespace: {{ .Values.namespace }}
+  labels:
+    app.kubernetes.io/component: server
+    {{- include "chart.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- if .Values.server.agentPackages.storageClassName }}
+  storageClassName: {{ .Values.server.agentPackages.storageClassName }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.server.agentPackages.size }}
+{{- end }}
