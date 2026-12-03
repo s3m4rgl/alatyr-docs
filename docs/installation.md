@@ -511,7 +511,7 @@ ALATYR_TLS_NAMES=alatyr.corp.example
 из `ALATYR_TLS_NAMES` попадают и в сертификат https-входа, на котором
 работают и админка, и API агентов. Доверие сертификату агенты сверяют по
 отпечатку корня: `./first-up.sh` печатает его при подъёме — он же идёт в
-`ALATYR_CA_FINGERPRINT` при установке агента.
+`ALATYR_SERVER_CA_FINGERPRINT` при установке агента.
 
 Если сертификат на ваше имя уже есть у вашего УЦ, пропускайте выпуск —
 подложите готовую пару файлов, см. следующий раздел.
@@ -561,6 +561,11 @@ ALATYR_TLS_NAMES=alatyr.corp.example
 `ALATYR_SERVER`, [Установка → Агент](#агент)) и настройте на прокси
 проксирование на тот же https-вход набора (`ALATYR_HTTPS_PORT`).
 
+Админку только из внутренней сети, а агентов — на отдельное имя, доступное
+и снаружи, — [Админка и API агентов на разных доменах](split-domains.md):
+список путей агента, пример nginx на два имени и переезд уже установленных
+агентов.
+
 **Проверить.** Откройте админку по адресу прокси — браузер не предупреждает о
 сертификате, а в его свойствах издатель — ваш корпоративный УЦ, не `Alatyr
 Root CA`. Вход под верным паролем администратора проходит; отвечает
@@ -585,31 +590,52 @@ Root CA`. Вход под верным паролем администратор
 | адрес сервера | да | Адрес **API** сервера Alatyr вместе с портом — см. ниже |
 | почта владельца | да, либо вместо неё домен | На кого выпускается сертификат |
 | корпоративный домен | да, если почта не задана | Почта тогда выводится как `<имя машины>@<домен>` |
-| отпечаток корня (`ALATYR_CA_FINGERPRINT`) | да, с 1.6.1 | SHA-256 корня, по которому агент проверяет сервер при первом контакте. При входе в домен по карте — два отпечатка через запятую, см. ниже |
+| отпечаток корня HTTPS (`ALATYR_SERVER_CA_FINGERPRINT`) | да | SHA-256 корня, которым выпущен HTTPS-сертификат сервера; несколько — через запятую. См. ниже |
 
 <a id="ca-fingerprint"></a>
-**Отпечаток корня: `ALATYR_CA_FINGERPRINT`.** С 1.6.1 новая установка
-агента закрепляет корневой сертификат каждой цели, только если он совпал с
-отпечатком, заданным при установке. Без отпечатка агент встаёт, но первый
-корень не принимает и сертификатов не ставит. Отпечаток корня Alatyr
-печатает `first-up.sh` при подъёме сервера вместе с готовыми строками
-установки агента.
+**Отпечаток корня: `ALATYR_SERVER_CA_FINGERPRINT`.** Агент 1.7.0 принимает
+сервер только по корню его HTTPS-сертификата, отпечаток которого задан при
+установке. Какой это корень:
 
-Сертификат входа в домен по карте (`ad_logon`) выпускает Enterprise CA
-домена, и корень этой цели — корень Enterprise CA, а не корень Alatyr. Его
-агент тоже принимает только по отпечатку из установки, со слов сервера —
-никогда. Если машинам нужен вход по карте, задайте оба отпечатка через
-запятую, без пробелов:
+- набор развёртывания без своего прокси — корень `Alatyr Root CA`; его
+  отпечаток `./first-up.sh` печатает при подъёме вместе с готовыми строками
+  установки агента;
+- перед сервером ваш обратный прокси — корень УЦ, выпустившего сертификат
+  прокси. Можно задать оба корня через запятую — так делают, когда агенты
+  ходят через прокси
+  ([Админка и API агентов на разных доменах](split-domains.md)).
+
+Отпечаток принимается в виде, который печатает `openssl x509 -noout
+-fingerprint -sha256`: с двоеточиями или без, в любом регистре, с префиксом
+`… Fingerprint=` или без него.
+
+Корни **целей** — Wi-Fi, VPN, mTLS и входа в домен по карте, в том числе
+корень Enterprise CA домена, — агент берёт у сервера, которому уже доверяет
+по этому отпечатку, и закрепляет. Второй отпечаток для входа по карте не
+нужен. Условие одно: адрес сервера и отпечаток заданы администратором —
+свойством установки, групповой политикой или в `config.env` (на Windows
+для входа по карте — только свойством установки или политикой: `config.env`
+агенту сессии закрыт).
+
+**Строгий список корней целей: `ALATYR_TRUSTED_TARGET_ROOTS`.** Если корни
+целей не должны приходить от сервера вовсе (чтобы взлом сервера не позволил
+поставить свой корень на машины), перечислите их явно:
 
 ```
-ALATYR_CA_FINGERPRINT=<корень Alatyr>,<корень Enterprise CA>
+ALATYR_TRUSTED_TARGET_ROOTS=<корень Alatyr>,<корень Enterprise CA>
 ```
 
-Как получить отпечаток корня Enterprise CA — [«Настройка входа по карте»,
-шаг 2](ad-logon/setup.md#enterprise-ca-root-fingerprint). Агенты, обновлённые
-с 1.6.0, работают по прежним правилам и без отпечатка; но если им задан
-отпечаток (или файл CA `ALATYR_CA_CERT`), первый корень каждой цели
-сверяется с ним — задавайте сразу оба отпечатка.
+Тогда агент ставит корень цели, только если он есть в списке. Как получить
+отпечаток корня Enterprise CA — [«Настройка входа по карте», шаг
+2](ad-logon/setup.md#enterprise-ca-root-fingerprint).
+
+**Прежнее имя `ALATYR_CA_FINGERPRINT`** работает как в 1.6.x: это сразу и
+отпечаток корня сервера, и строгий список корней целей, поэтому при входе по
+карте в нём два отпечатка — `<корень Alatyr>,<корень Enterprise CA>`. Агент
+1.7.0 на каждом запуске пишет в журнал, что имя устарело; переустанавливать
+ничего не нужно — достаточно переименовать строку (и, если нужен строгий
+список, перенести его в `ALATYR_TRUSTED_TARGET_ROOTS`). Агенту 1.6.x нужно
+именно прежнее имя: нового он не знает.
 
 **Какой адрес сервера давать агенту.** Агент ходит в API сервера, поэтому
 ему дают адрес API, а не тот, что в адресной строке админки
@@ -618,7 +644,7 @@ ALATYR_CA_FINGERPRINT=<корень Alatyr>,<корень Enterprise CA>
 | Как поставлен сервер | Адрес для агента |
 |---|---|
 | Перед API стоит ваш обратный прокси с TLS (рекомендуется) | адрес прокси, например `https://alatyr.your-domain.example` |
-| Набор развёртывания из выпуска, без своего обратного прокси | `https://<имя машины>:8443` — один https-вход набора. Сертификат выпущен корнем `Alatyr Root CA`; его отпечаток печатает `./first-up.sh` — он нужен для `ALATYR_CA_FINGERPRINT` |
+| Набор развёртывания из выпуска, без своего обратного прокси | `https://<имя машины>:8443` — один https-вход набора. Сертификат выпущен корнем `Alatyr Root CA`; его отпечаток печатает `./first-up.sh` — он нужен для `ALATYR_SERVER_CA_FINGERPRINT` |
 
 Во всех примерах ниже адрес — `https://` за обратным прокси.
 
@@ -652,6 +678,19 @@ ALATYR_CA_FINGERPRINT=<корень Alatyr>,<корень Enterprise CA>
 
 Поддерживаются `amd64` и `arm64`.
 
+!!! warning "Нужен NetworkManager"
+    Машинный сертификат и профиль сети агент Linux ставит через
+    NetworkManager (команда `nmcli`). Пакет агента этой зависимости сам не
+    требует, а на серверных и минимальных установках NetworkManager обычно
+    нет. Без него регистрация и одобрение проходят, сертификат выдаётся, но
+    не ставится: в журнале агента — `nmcli not found … certificate NOT
+    usable`, заявка остаётся в состоянии установки. Поставьте его до агента:
+
+    ```bash
+    sudo apt install network-manager     # Debian, Ubuntu
+    sudo dnf install NetworkManager      # Fedora, RHEL, Alma, Rocky
+    ```
+
 #### Шаг 1. Поставьте пакет вместе с параметрами
 
 Пакеты `deb` и `rpm` принимают параметры установки **переменными окружения**:
@@ -662,19 +701,20 @@ ALATYR_CA_FINGERPRINT=<корень Alatyr>,<корень Enterprise CA>
 ```bash
 # Debian, Ubuntu
 sudo ALATYR_SERVER="https://alatyr.your-domain.example" \
-     ALATYR_CA_FINGERPRINT="<корень Alatyr>" \
+     ALATYR_SERVER_CA_FINGERPRINT="<корень Alatyr>" \
      ALATYR_CORP_DOMAIN="your-domain.example" \
      apt install ./alatyr-agent_<версия>_amd64.deb
 
 # Fedora, RHEL, Alma, Rocky
 sudo ALATYR_SERVER="https://alatyr.your-domain.example" \
-     ALATYR_CA_FINGERPRINT="<корень Alatyr>" \
+     ALATYR_SERVER_CA_FINGERPRINT="<корень Alatyr>" \
      ALATYR_CORP_DOMAIN="your-domain.example" \
      dnf install ./alatyr-agent-<версия>-1.x86_64.rpm
 ```
 
-При входе в домен по карте — `ALATYR_CA_FINGERPRINT="<корень Alatyr>,<корень
-Enterprise CA>"` ([отпечаток корня](#ca-fingerprint)).
+Здесь `<корень Alatyr>` — корень HTTPS-сертификата сервера; за своим
+прокси — корень его сертификата ([отпечаток корня](#ca-fingerprint)).
+Корень Enterprise CA для входа по карте агент возьмёт у сервера.
 
 Прежние имена `WIFI_CERT_SERVER`, `CORP_DOMAIN`, `CORP_EMAIL` агент ещё
 понимает, но пишет в журнал предупреждение об устаревшем имени.
@@ -682,7 +722,7 @@ Enterprise CA>"` ([отпечаток корня](#ca-fingerprint)).
 Если `config.env` уже настроен, пакет переписывает в нём **только
 переданные** параметры, а остальные строки оставляет как есть, и называет в
 выводе каждый заменённый ключ. Так же меняется отпечаток у уже
-установленного агента: та же команда с новым `ALATYR_CA_FINGERPRINT` и
+установленного агента: та же команда с новым `ALATYR_SERVER_CA_FINGERPRINT` и
 пакетом новой версии, а на той же версии — `apt install --reinstall` или
 `dnf reinstall`. Пакет при этом перезапускает агента, в том числе агента
 сессии у вошедших пользователей.
@@ -765,10 +805,11 @@ sudo systemctl restart alatyr-agent.service
 (в файлах прежних установок она может называться `WIFI_CERT_SERVER` —
 правьте ту, что есть).
 
-Отпечаток — строка `ALATYR_CA_FINGERPRINT="<корень Alatyr>,<корень Enterprise
-CA>"`. Сертификат входа по карте ставит агент сессии, а он читает настройки
-при запуске: после правки перезапустите и его, от имени каждого вошедшего
-пользователя:
+Отпечаток — строка `ALATYR_SERVER_CA_FINGERPRINT="<корень Alatyr>"` (в
+файлах прежних установок — `ALATYR_CA_FINGERPRINT`, см. [отпечаток
+корня](#ca-fingerprint)). Цели сотрудника и сертификат входа по карте ставит
+агент сессии, а он читает настройки при запуске: после правки перезапустите
+и его, от имени каждого вошедшего пользователя:
 
 ```bash
 systemctl --user restart alatyr-agent-session.service
@@ -919,14 +960,14 @@ nc -z -G5 alatyr.your-domain.example 8200 && echo "OK   8200/tcp" || echo "ПР�
 ```bash
 PKG="$HOME/Downloads/alatyr-agent-1.6.1.pkg"   # полный путь к скачанному пакету
 SERVER=https://alatyr.your-domain.example     # адрес API сервера, см. ниже
-CA_FP='<корень Alatyr>'                       # при входе по карте: '<корень Alatyr>,<корень Enterprise CA>'
+CA_FP='<корень Alatyr>'                       # корень HTTPS-сертификата сервера (за прокси — корень прокси)
 CORP_DOMAIN=your-domain.example
 CORP_EMAIL=user@your-domain.example           # можно оставить пустым — тогда <логин>@CORP_DOMAIN
 
 CFG="/Library/Application Support/AlatyrAgent"
 test -s "$PKG" || echo "ПРОВАЛ: пакета $PKG нет — поправьте PKG"
 sudo mkdir -p "$CFG"
-printf 'ALATYR_SERVER="%s"\nALATYR_CA_FINGERPRINT="%s"\nALATYR_CORP_DOMAIN="%s"\nALATYR_CORP_EMAIL="%s"\n' \
+printf 'ALATYR_SERVER="%s"\nALATYR_SERVER_CA_FINGERPRINT="%s"\nALATYR_CORP_DOMAIN="%s"\nALATYR_CORP_EMAIL="%s"\n' \
     "$SERVER" "$CA_FP" "$CORP_DOMAIN" "$CORP_EMAIL" |
   sudo tee "$CFG/config.env.preseed" >/dev/null
 sudo chmod 600 "$CFG/config.env.preseed"
@@ -944,7 +985,7 @@ sudo test -s "$CFG/config.env.preseed" && test -s "$PKG" \
 **Что происходит с файлом предварительных значений.** Сценарий установки
 читает его (только если владелец файла — `root`, иначе файл игнорируется),
 переносит значения в `/Library/Application Support/AlatyrAgent/config.env`
-под ключами `ALATYR_SERVER`, `ALATYR_CA_FINGERPRINT`, `ALATYR_CORP_DOMAIN`,
+под ключами `ALATYR_SERVER`, `ALATYR_SERVER_CA_FINGERPRINT`, `ALATYR_CORP_DOMAIN`,
 `ALATYR_CORP_EMAIL` и
 **удаляет** `config.env.preseed`. Поэтому после установки этого файла нет —
 так и должно быть: дальше настройки агента живут только в `config.env`.
@@ -1119,7 +1160,7 @@ launchctl kickstart -k gui/$(id -u)/com.semargl.alatyr.agent
 
 Тем же путём — правкой `config.env` или повторной установкой с файлом
 предварительных значений — меняется и отпечаток корня
-(`ALATYR_CA_FINGERPRINT`); новое значение агент подхватывает со следующего
+(`ALATYR_SERVER_CA_FINGERPRINT`); новое значение агент подхватывает со следующего
 запуска.
 
 #### Удаление
@@ -1221,7 +1262,7 @@ Certification Authorities** и **Trusted Publishers**.
 ```powershell
 msiexec /i alatyr-agent-<версия>-x64.msi /qn `
     ALATYR_SERVER=https://alatyr.your-domain.example `
-    ALATYR_CA_FINGERPRINT=<корень Alatyr> `
+    ALATYR_SERVER_CA_FINGERPRINT=<корень Alatyr> `
     ALATYR_CORP_DOMAIN=your-domain.example `
     ALATYR_CORP_EMAIL=user@your-domain.example
 ```
@@ -1235,7 +1276,9 @@ msiexec /i alatyr-agent-<версия>-x64.msi /qn `
 | Ключ | Умолчание | Что делает |
 |---|---|---|
 | `ALATYR_SERVER` | — | Адрес API сервера Alatyr |
-| `ALATYR_CA_FINGERPRINT` | — | [Отпечаток корня](#ca-fingerprint); при входе по карте — `<корень Alatyr>,<корень Enterprise CA>` |
+| `ALATYR_SERVER_CA_FINGERPRINT` | — | [Отпечаток корня](#ca-fingerprint) HTTPS-сертификата сервера |
+| `ALATYR_TRUSTED_TARGET_ROOTS` | — | Необязательный строгий список корней целей, например `<корень Alatyr>,<корень Enterprise CA>` |
+| `ALATYR_CA_FINGERPRINT` | — | Прежнее имя: отпечаток сервера и строгий список целей сразу; для агентов 1.6.x |
 | `ALATYR_CORP_DOMAIN` | — | Корпоративный домен |
 | `ALATYR_CORP_EMAIL` | — | Почта владельца устройства |
 | `ALATYR_INSTALL_CARD` | `1` | Заводить ли смарт-карту и считыватель |
@@ -1261,19 +1304,24 @@ msiexec /i alatyr-agent-<версия>-x64.msi /qn `
 Installer — ремонт, и `config.env` она не трогает.
 
 **Сменить или дописать отпечаток** — так же: обновление с ключом
-`ALATYR_CA_FINGERPRINT`, а на той же версии — ремонт с ключом:
+`ALATYR_SERVER_CA_FINGERPRINT`, а на той же версии — ремонт с ключом (из
+командной строки администратора):
 
 ```powershell
 msiexec /i alatyr-agent-<версия>-x64.msi /qn REINSTALL=ALL REINSTALLMODE=omus `
-    ALATYR_CA_FINGERPRINT=<корень Alatyr>,<корень Enterprise CA>
+    ALATYR_SERVER_CA_FINGERPRINT=<корень Alatyr>
 ```
+
+Машинам, поставленным с прежним ключом `ALATYR_CA_FINGERPRINT`, передавайте
+тот же прежний ключ с полным списком или переходите на новое имя
+([отпечаток корня](#ca-fingerprint)).
 
 Явный ключ сильнее запомненного, остальные запомненные параметры остаются.
 Сертификат входа по карте ставит агент сессии, а он читает отпечаток при
 запуске. Обновление и ремонт перезапускают службу, а она — агента сессии,
 так что новое значение действует сразу; значение из политики — со
-следующего входа пользователя или перезапуска службы. Строка `ALATYR_CA_FINGERPRINT` в `config.env` для входа
-по карте не действует: этот файл агенту сессии закрыт.
+следующего входа пользователя или перезапуска службы. Строка отпечатка в
+`config.env` для входа по карте не действует: этот файл агенту сессии закрыт.
 
 **Результат.** Служба работает и задача пользовательской половины заведена:
 
@@ -1317,12 +1365,11 @@ certutil -silent -scinfo
 
 ```powershell
 msiexec /i alatyr-agent-<версия>-x64.msi /qn ALATYR_SERVER=https://alatyr.corp `
-    ALATYR_CA_FINGERPRINT=<корень Alatyr>,<корень Enterprise CA> `
+    ALATYR_SERVER_CA_FINGERPRINT=<корень Alatyr> `
     ALATYR_CORP_EMAIL=$FLEET_VAR_HOST_END_USER_EMAIL_IDP
 ```
 
-В Intune те же свойства — в командной строке установки приложения. Второй
-отпечаток нужен только машинам со входом по карте.
+В Intune те же свойства — в командной строке установки приложения.
 
 Здесь `https://alatyr.corp` — адрес обратного прокси перед API; без прокси
 укажите `https://<имя машины>:8443`.
@@ -1336,11 +1383,11 @@ HKLM\SOFTWARE\Policies\Semargl\Alatyr
   ALATYR_SERVER         = https://alatyr.corp
   ALATYR_CORP_EMAIL     = user@corp
   ALATYR_CORP_DOMAIN    = corp
-  ALATYR_CA_FINGERPRINT = <корень Alatyr>,<корень Enterprise CA>
+  ALATYR_SERVER_CA_FINGERPRINT = <корень Alatyr>
 ```
 
 Отпечаток из политики действует, только если при установке ключ
-`ALATYR_CA_FINGERPRINT` не передавали: свойства установки старше политики
+отпечатка не передавали: свойства установки старше политики
 (порядок — ниже), а снять однажды переданное свойство нечем. Таким машинам
 отпечаток меняют командой установки, как выше.
 

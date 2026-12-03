@@ -4,7 +4,7 @@
 трогать и что сервер проверяет при старте.
 
 Флаги и переменные агента (`ALATYR_SERVER`, `ALATYR_CORP_DOMAIN`,
-`ALATYR_CORP_EMAIL`, отпечаток корня `ALATYR_CA_FINGERPRINT`) — на странице
+`ALATYR_CORP_EMAIL`, отпечаток корня `ALATYR_SERVER_CA_FINGERPRINT`) — на странице
 [Установка → Агент](installation.md#агент). Отпечаток агента и
 `ALATYR_SCEP_CA_FINGERPRINT` сервера — разные значения: агенту нужны
 самоподписанные корни (корень Alatyr и, при входе по карте, корень
@@ -73,7 +73,7 @@ VAULT_SECRET_ID_FILE=/run/secrets/vault_secret_id
 | `ALATYR_CORS_ORIGINS` | `WIFI_CERT_CORS_ORIGINS`, `CORS_ORIGINS` | — | Разрешённые CORS-origin через запятую. Пусто — только localhost-порты для разработки. |
 | `ALATYR_TRUSTED_PROXIES` | — | — | CIDR обратных прокси, чьему `X-Forwarded-For` сервер верит. См. пояснение ниже. |
 | `ALATYR_LOG_LEVEL` | `WIFI_CERT_LOG_LEVEL`, `LOG_LEVEL` | `info` | `debug` \| `info` \| `warn` \| `error`. |
-| `ALATYR_DEFAULT_SSID` | `WIFI_CERT_DEFAULT_SSID`, `WIFI_SSID` | `CorpWiFi` | SSID, заводимый при первом старте, если список сетей пуст. |
+| `ALATYR_DEFAULT_SSID` | `WIFI_CERT_DEFAULT_SSID`, `WIFI_SSID` | — | SSID сети, заводимой при первом старте, если список сетей пуст. Сеть заводится **выключенной**: задайте ей имя RADIUS-сервера и включите в админке. Без ключа (с 1.7.0) сеть не заводится. |
 | `ALATYR_DEV_MODE` | `WIFI_CERT_DEV_MODE`, `AUTH_DEV_MODE` | `false` | Принимать `Bearer dev-token` как `cert-admin` без Keycloak. **Никогда не включайте в рабочей установке.** |
 
 !!! warning "`ALATYR_TRUSTED_PROXIES` пуст по умолчанию — и это важно за ingress"
@@ -146,7 +146,7 @@ VAULT_SECRET_ID_FILE=/run/secrets/vault_secret_id
 | `ALATYR_ISSUER` | `WIFI_CERT_ISSUER` | `vault` | Чем выпускать: `vault` \| `scep`. |
 | `ALATYR_SCEP_URL` | `WIFI_CERT_SCEP_URL` | — | URL внешнего SCEP CA. Обязателен при `ALATYR_ISSUER=scep`. Обязан быть `https` — см. ниже. |
 | `ALATYR_SCEP_CHALLENGE` 🔒 | `WIFI_CERT_SCEP_CHALLENGE` | — | SCEP challenge password. Обязателен при `scep`. |
-| `ALATYR_SCEP_CA_FINGERPRINT` | `WIFI_CERT_SCEP_CA_FINGERPRINT` | — | Ожидаемый отпечаток SHA-256 сертификата SCEP CA. Обязателен при `scep`. Это не отпечаток, который задают агентам (`ALATYR_CA_FINGERPRINT` — самоподписанный корень). |
+| `ALATYR_SCEP_CA_FINGERPRINT` | `WIFI_CERT_SCEP_CA_FINGERPRINT` | — | Ожидаемый отпечаток SHA-256 сертификата SCEP CA. Обязателен при `scep`. Это не отпечаток, который задают агентам (`ALATYR_SERVER_CA_FINGERPRINT` — самоподписанный корень). |
 | `ALATYR_SCEP_CA_IDENTIFIER` | `WIFI_CERT_SCEP_CA_IDENTIFIER` | — | Идентификатор CA для установок с несколькими CA (NDES). |
 | `ALATYR_SCEP_ENC_KEY` 🔒 | `WIFI_CERT_SCEP_ENC_KEY` | — | Ключ AES-256 (64 hex-символа), которым в базе шифруются секреты издателей SCEP (challenge, ключ опроса) и состояние опроса. Сервер без набора: обязателен при `scep`. Набор развёртывания требует его всегда — `first-up.sh` заводит его при первом запуске. После первого запуска не меняйте: сохранённые настройки издателей перестанут расшифровываться. Храните копию отдельно от резервной копии базы. |
 | `ALATYR_SCEP_POLL_SECONDS` | `WIFI_CERT_SCEP_POLL_SECONDS` | `30` | Интервал опроса ожидающих заявок SCEP, секунды. |
