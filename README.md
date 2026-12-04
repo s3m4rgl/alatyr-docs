@@ -64,18 +64,19 @@ cd alatyr-deploy-1.7.0
 ### Kubernetes — Helm-чарт
 
 ```bash
-helm upgrade --install alatyr charts/alatyr \
+helm upgrade --install alatyr alatyr-1.7.1.tgz \
   --namespace alatyr --create-namespace \
   --set image.server=s3m4rgl/alatyr-server \
   --set image.frontend=s3m4rgl/alatyr-frontend \
-  --set image.tag=1.7.0 \
+  --set image.tag=1.7.1 \
   --values my-values.yaml
 ```
 
 Чарт разворачивает сервер, админку и (по желанию) PostgreSQL; Vault
-подключается как внешний. Обязательные значения перечислены в
-[`charts/alatyr/values.yaml`](charts/alatyr/values.yaml), без них установка
-останавливается с понятным сообщением. Порядок —
+подключается как внешний. Чарт — файл `alatyr-<версия>.tgz` в
+[выпусках](https://github.com/s3m4rgl/alatyr-docs/releases); обязательные
+значения показывает `helm show values alatyr-<версия>.tgz`, без них
+установка останавливается с понятным сообщением. Порядок —
 [Установка → Kubernetes](docs/installation.md#вариант-2--kubernetes-helm).
 
 ## Состав репозитория
@@ -83,9 +84,13 @@ helm upgrade --install alatyr charts/alatyr \
 | Путь | Назначение |
 | --- | --- |
 | [`docs/`](docs/) | Исходники документации (MkDocs Material) |
-| [`charts/alatyr/`](charts/alatyr/) | Helm-чарт для Kubernetes |
-| [`docker-compose.selfhosted.yml`](docker-compose.selfhosted.yml), [`vault-bootstrap.sh`](vault-bootstrap.sh), [`vault-selfhosted.hcl`](vault-selfhosted.hcl) | Прежний состав со встроенным УЦ — только для уже развёрнутых на нём установок, [разбор](docs/selfhosted-ca.md). Новым установкам — набор развёртывания из выпуска |
 | [`mkdocs.yml`](mkdocs.yml) | Навигация и оформление сайта |
+
+Файлы установки — набор развёртывания, Helm-чарт, пакеты агента — берутся
+только из [выпусков](https://github.com/s3m4rgl/alatyr-docs/releases): они
+собраны из одного исходного кода и сверяются контрольными суммами и записью о
+происхождении сборки. Файлы прежнего состава со встроенным УЦ лежат в наборе
+развёртывания, каталог `selfhosted/` ([разбор](docs/selfhosted-ca.md)).
 
 ## Сборка документации локально
 

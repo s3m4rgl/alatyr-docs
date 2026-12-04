@@ -104,7 +104,8 @@ Windows и Linux, Secure Enclave на macOS либо поддерживаема�
 Сервер и админка поставляются готовыми образами
 [`s3m4rgl/alatyr-server`](https://hub.docker.com/r/s3m4rgl/alatyr-server) и
 [`s3m4rgl/alatyr-frontend`](https://hub.docker.com/r/s3m4rgl/alatyr-frontend).
-**Собирать ничего не нужно** — в этом репозитории лежит только развёртывание.
+**Собирать ничего не нужно**: файлы развёртывания (набор, Helm-чарт) и
+пакеты агента приложены к [выпускам](https://github.com/s3m4rgl/alatyr-docs/releases).
 
 У тега нет значения по умолчанию, и тега `latest` нет: версия всегда
 задаётся явно, чтобы установка не сменилась сама при следующем
@@ -115,9 +116,9 @@ Windows и Linux, Secure Enclave на macOS либо поддерживаема�
 сервера и версия админки выпускаются парой и совпадают; берите один и тот же
 тег для обоих. В наборе развёртывания тег уже вписан.
 
-Манифесты из этого репозитория рассчитаны на образы **той же поставки**.
+Набор развёртывания и чарт рассчитаны на образы **той же поставки**.
 Разойтись они могут молча и в обе стороны, поэтому правило простое: берите
-`ALATYR_IMAGE_TAG` из тех же релизных заметок, что и манифест.
+`ALATYR_IMAGE_TAG` из тех же релизных заметок, что и набор или чарт.
 
 Проверить, что поднялось именно то, что вы взяли:
 
@@ -126,6 +127,44 @@ curl -s http://localhost:8090/api/v1/version
 ```
 
 Ответ содержит версию, коммит и время сборки.
+
+<a id="release-authenticity"></a>
+
+## Подлинность файлов выпуска
+
+Файлы выпуска, контрольные суммы в его заметках и README набора
+развёртывания приходят одним путём, и тот, кто подменил выпуск, подменит их
+вместе. Поэтому ключи и сертификаты, которыми проверяется выпуск, сверяйте с
+отпечатками **на этой странице**, а не только с файлами из скачанного архива.
+
+| Чем проверяется | Файл или где взять | Отпечаток |
+|---|---|---|
+| Запись о происхождении сборки (cosign) | `alatyr-provenance.pub` выпуска; SHA-256 файла | `c3557d452dbb5432babb7b5e102f96557ea8abdf7de2f7b1fbd3ae50c076022c` |
+| Подпись пакета Windows (`.msi`) | сертификат издателя `CN=Semargl Alatyr Agent, O=Semargl, C=RU` из подписи самого `.msi`; SHA-256 сертификата | `9fd525d84800b3f5219023c47037183a183f0bd1cbca38801bb794db312c91ba` |
+| Подпись пакетов Linux (`.deb`, `.rpm`) | `alatyr-packages.asc` выпуска; отпечаток ключа OpenPGP | `097F49CE65E7C2F38646B17CEC6E5A31ECA7C80A` |
+| Пакет macOS (`.pkg`) | подпись и нотаризация Apple | `pkgutil --check-signature alatyr-agent-<версия>.pkg` |
+
+Как сверить:
+
+```bash
+sha256sum alatyr-provenance.pub
+gpg --show-keys --with-colons alatyr-packages.asc | awk -F: '$1=="fpr"{print $10; exit}'
+```
+
+```powershell
+$sig = Get-AuthenticodeSignature .\alatyr-agent-<версия>-x64.msi
+Export-Certificate -Cert $sig.SignerCertificate -FilePath .\alatyr-publisher.cer
+certutil -hashfile .\alatyr-publisher.cer SHA256
+```
+
+Совпало — проверяйте ключом файлы выпуска: запись о происхождении — командой
+из раздела «Происхождение сборки» заметок выпуска, пакеты Linux — подписью
+пакета, `.msi` — его подписью ([Windows](#windows)). Не совпало — файлы
+подменены, ставить их нельзя. Сторонние образы набора (PostgreSQL, Vault,
+nginx, Keycloak) закреплены по digest (`образ:версия@sha256:…`): подменённый
+в реестре образ под тем же тегом не скачается. В закрытом контуре копируйте
+их в свой реестр с сохранением digest (`skopeo copy --all`, `crane copy`):
+`docker save` / `docker load` digest не переносят.
 
 ## Сервер
 
@@ -315,14 +354,14 @@ docker compose logs server | grep -i vault
 
 ### Вариант 2 — Kubernetes (Helm)
 
-Чарт лежит в репозитории документации:
-[`charts/alatyr`](https://github.com/s3m4rgl/alatyr-docs/tree/main/charts).
-Версия чарта совпадает с выпуском (1.7.0); берите его из исходных файлов того
-же выпуска:
+Чарт — файл `alatyr-<версия>.tgz` в
+[выпусках](https://github.com/s3m4rgl/alatyr-docs/releases), версия чарта
+совпадает с выпуском (1.7.1). Скачайте его вместе с остальными файлами
+выпуска и сверьте [подлинность](#release-authenticity):
 
 ```bash
-git clone --depth 1 --branch v1.7.0 https://github.com/s3m4rgl/alatyr-docs.git
-cd alatyr-docs
+sha256sum alatyr-1.7.1.tgz     # сверьте с «Контрольными суммами» выпуска
+helm show values alatyr-1.7.1.tgz > my-values.yaml
 ```
 
 Он разворачивает сервер, админку и (по желанию) PostgreSQL. **Vault он внутри
@@ -371,14 +410,13 @@ kubectl -n alatyr create secret generic alatyr-secrets \
 #### Шаг 2. Установите релиз
 
 ```bash
-helm upgrade --install alatyr charts/alatyr \
+helm upgrade --install alatyr alatyr-1.7.1.tgz \
   --namespace alatyr --create-namespace \
   --set image.server=s3m4rgl/alatyr-server \
   --set image.frontend=s3m4rgl/alatyr-frontend \
   --set image.tag=1.7.0 \
   --set secrets.existingSecret=alatyr-secrets \
   --set vault.addr=https://vault.corp.example:8200 \
-  --set pki.publicAddr=https://vault.corp.example:8200 \
   --set ingress.enabled=true \
   --set ingress.host=alatyr.corp.example \
   --timeout 20m
@@ -415,7 +453,7 @@ Secret ключи входа проверки (`upgrade-check-email` и `upgrade
 | Значение | Зачем |
 |---|---|
 | `postgres.mode` | `external` (рекомендуется) — ваша база, строка подключения в Secret; `embedded` — **один под** в этом релизе, пригодно для пилота, не отказоустойчиво |
-| `pki.publicAddr` | адрес Vault, по которому его видят **устройства сотрудников и проверяющие стороны**, а не поды. Тот же адрес должен стоять в `<mount>/config/urls` вашего Vault: он попадает внутрь выданного сертификата как AIA и точка распространения списка отзыва. Имя службы кластера снаружи не разрешается: Windows не сможет проверить отзыв, а macOS будет ждать около 5 секунд на каждое новое mTLS-соединение. Нет достижимого адреса — оставьте `config/urls` пустыми. Смена значения **не чинит** уже выданные сертификаты — их нужно перевыпустить; подробно — [Встроенное или внешнее → Адрес PKI](dependencies.md#адрес-pki-в-сертификатах) |
+| `<mount>/config/urls` вашего Vault | не значение чарта, а настройка Vault: адрес, по которому Vault видят **устройства сотрудников и проверяющие стороны**, а не поды. Он попадает внутрь выданного сертификата как AIA и точка распространения списка отзыва; чарт его не задаёт. Имя службы кластера снаружи не разрешается: Windows не сможет проверить отзыв, а macOS будет ждать около 5 секунд на каждое новое mTLS-соединение. Нет достижимого адреса — оставьте `config/urls` пустыми. Смена адреса **не чинит** уже выданные сертификаты — их нужно перевыпустить; подробно — [Встроенное или внешнее → Адрес PKI](dependencies.md#адрес-pki-в-сертификатах). Значение `pki.publicAddr` прежних версий чарта не читалось и убрано |
 | `vault.auth`, `vault.caCertPath` | вход сервера в Vault: `approle` (рекомендуется, ключи `vault-role-id` и `vault-secret-id`) или `token`; путь к PEM корня, которым подписан TLS вашего Vault |
 | `trust.existingConfigMap` | ConfigMap с PEM-файлами ваших корней (TLS базы, TLS Vault, WinRM хоста УЦ): монтируется в под сервера в `/etc/alatyr/trust`, как в наборе развёртывания |
 | `server.corsOrigins` | адреса, с которых открывают админку, кроме `ingress.host` (его чарт добавляет сам): port-forward, NodePort, балансировщик под другим именем. С адреса не из списка сервер отвергает вход в админку |
