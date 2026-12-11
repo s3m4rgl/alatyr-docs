@@ -32,7 +32,9 @@ Tokens` при этом пишет `No hardware tokens found`: она ищет �
 |---|---|---|
 | Windows | community OpenVPN GUI | `cryptoapicert`, ключ CNG в TPM |
 | Linux | `openvpn` | `pkcs11-providers`, ключ в `tpm2-pkcs11` |
-| macOS | OpenVPN Connect | виртуальная смарт-карта агента Alatyr |
+| macOS | OpenVPN Connect | виртуальная смарт-карта агента Alatyr, модуль из `~/.pkcs11_modules` |
+| macOS | Viscosity | та же карта, модуль `/Library/Alatyr/alatyr-opensc-pkcs11.dylib` |
+| macOS | Tunnelblick | не поддерживается (см. ниже) |
 
 ## macOS: OpenVPN Connect и смарт-карта агента
 
@@ -61,7 +63,21 @@ Tunnelblick подписаны с hardened runtime без разрешения
 | по умолчанию (без PKCS#11) | `Options error: Unrecognized option … pkcs11-providers (2.6.14)` |
 | с PKCS#11 | `PKCS#11: Cannot initialize provider … CKR_FUNCTION_FAILED` |
 
+Ключ на карте, которую macOS показывает в связке ключей, Tunnelblick тоже не
+возьмёт: сертификаты из связки ключей он не использует, а ключ через
+интерфейс управления OpenVPN (`management-external-key`) его окно не
+обслуживает.
+
 Связку ключей macOS OpenVPN Connect не читает.
+
+**Выбирайте карту через PKCS#11, а не через связку ключей.** Viscosity
+умеет и то и другое, но через связку ключей проходит только первая подпись:
+связка ключей не предъявляет карте PIN повторно, и переподключение или
+плановое обновление ключей TLS рвётся. Модуль PKCS#11 из поставки агента
+предъявляет PIN повторно сам, пока клиент не закрыл соединение.
+
+**После сна Mac** клиент теряет открытую карту. Нажмите «Подключить» ещё
+раз (в Connect — «Retry») и введите PIN карты.
 
 ## Одинаковое имя профиля в двух каталогах
 
