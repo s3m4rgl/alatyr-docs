@@ -319,8 +319,12 @@ alatyr-agent vpn
 (`brew install openvpn`). Отчёт `alatyr-agent vpn` печатает для профиля
 строки `pkcs11-providers` и `pkcs11-id` на тот же модуль; PIN карты
 `openvpn` спрашивает в терминале; запуск — `sudo openvpn --config
-<профиль>.ovpn`. `openvpn` из Tunnelblick так не работает: он не загружает
-сторонние модули ([подробнее](caveats.md#macos-openvpn-connect-и-смарт-карта-агента)).
+<профиль>.ovpn`.
+
+**Третий путь — Tunnelblick** с дополнительным пакетом
+`alatyr-tunnelblick-support-<версия>.pkg` из выпуска: сборки OpenVPN самого
+Tunnelblick сторонние модули не загружают. Установка, выбор версии OpenVPN и
+профиль — [«Tunnelblick на macOS»](tunnelblick.md).
 
 ## Если туннель не поднимается
 
