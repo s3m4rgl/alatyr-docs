@@ -69,6 +69,9 @@ nav:
   - Быстрый старт: quickstart.md
   - "Пилот: с чего начать": pilot.md
   - Сценарии применения: use-cases.md
+  - Пошаговые сценарии:
+      - Обзор: scenarios/index.md
+      - Переустановка ОС на том же устройстве: scenarios/reinstall-os.md
   - Знакомство с продуктом:
       - Архитектура и PKI: architecture.md
       - Расчёт ресурсов: sizing.md
