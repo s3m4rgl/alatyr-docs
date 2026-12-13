@@ -22,7 +22,7 @@ PKCS#11 ([подробнее](caveats.md#macos-openvpn-connect-и-смарт-к�
 ```text
 Tunnelblick ──▶ OpenVPN (сборка Alatyr) ──▶ модуль PKCS#11 агента ──▶ карта агента (ключ в Secure Enclave)
                 /Library/Application Support/       /Library/Alatyr/
-                Tunnelblick/Openvpn/…_alatyr/       alatyr-opensc-pkcs11.dylib
+                Tunnelblick/Openvpn/openvpn-alatyr… alatyr-opensc-pkcs11.dylib
 ```
 
 Пакет **нужен**, если на Mac используется Tunnelblick и ключ `vpn` должен
@@ -60,10 +60,11 @@ sudo installer -pkg alatyr-tunnelblick-support-<версия>.pkg -target /
 Пакет кладёт сборку OpenVPN в каталог дополнительных сборок Tunnelblick:
 
 ```text
-/Library/Application Support/Tunnelblick/Openvpn/openvpn-2.6.23-openssl-3.5.10_alatyr/
+/Library/Application Support/Tunnelblick/Openvpn/openvpn-alatyr-openssl-3.5/
 ```
 
-В имени папки — версии OpenVPN и OpenSSL текущего выпуска. Каталог и файлы
+Имя папки не меняется от выпуска к выпуску пакета: в нём нет номера версии
+OpenVPN, только ветка OpenSSL. Каталог и файлы
 принадлежат `root`, поэтому Tunnelblick не просит пароль, чтобы поправить
 права.
 
@@ -102,15 +103,19 @@ Tunnelblick использует ту сборку OpenVPN, которая вы�
 1. Tunnelblick → **VPN Details** (Подробности VPN) → выберите подключение
    слева.
 2. Вкладка **Settings** (Настройки) → **OpenVPN version** (Версия OpenVPN).
-3. Выберите строку **`2.6.23 - OpenSSL v3.5.10 alatyr (imported)`** (числа —
-   версии текущего выпуска).
+3. Выберите строку **`alatyr - OpenSSL v3.5 (imported)`**.
 
 Выбор применяется ко всем подключениям, выделенным слева.
 
-**После обновления пакета выберите версию заново.** Имя сборки содержит
-версию, и новая версия пакета заменяет прежнюю. Tunnelblick сообщит, что
-выбранной версии больше нет, и переключит подключение на свою сборку — с ней
-карта недоступна.
+При обновлении пакета выбор сохраняется: имя сборки то же, а установщик
+переносит на него выбор подключений, где была указана сборка Alatyr
+прежних выпусков пакета. Каждое такое подключение установщик называет в
+журнале установки (`/var/log/install.log`, строки
+`alatyr-tunnelblick-support`).
+
+Пункт **Latest** (Последняя) в списке версий Tunnelblick тоже выбирает
+сборку Alatyr. Она собрана без сжатия LZO/LZ4: подключению, профиль которого
+включает сжатие, выберите версию явно.
 
 ### Выбор версии через MDM
 
@@ -121,16 +126,18 @@ Tunnelblick использует ту сборку OpenVPN, которая вы�
 ```bash
 P="/Library/Application Support/Tunnelblick/forced-preferences.plist"
 sudo /usr/libexec/PlistBuddy -c "Delete :*-openvpnVersion" "$P" 2>/dev/null
-sudo /usr/libexec/PlistBuddy -c "Add :*-openvpnVersion string 2.6.23-openssl-3.5.10_alatyrEXTERNAL" "$P"
+sudo /usr/libexec/PlistBuddy -c "Add :*-openvpnVersion string alatyr-openssl-3.5EXTERNAL" "$P"
 sudo chown root:wheel "$P"
 sudo chmod 644 "$P"
 ```
 
 Ключ `*-openvpnVersion` задаёт версию OpenVPN для всех подключений. Команды
 дописывают ключ в существующий файл принудительных настроек и не стирают
-другие ваши настройки. Выполните их скриптом MDM после установки пакета и
-повторяйте при каждом обновлении пакета с новым номером версии. Tunnelblick
-читает принудительные настройки при запуске.
+другие ваши настройки. Выполните их скриптом MDM после установки пакета;
+при обновлении пакета значение остаётся прежним. Принудительные настройки
+установщик не меняет: если в них указана сборка Alatyr прежних выпусков
+пакета, журнал установки называет ключ и значение, на которое его заменить.
+Tunnelblick читает принудительные настройки при запуске.
 
 ## Профиль подключения
 
@@ -143,6 +150,41 @@ alatyr-agent vpn
 ```
 
 Путь к модулю в профиле — `/Library/Alatyr/alatyr-opensc-pkcs11.dylib`.
+
+Эталонный профиль — адрес, порт, протокол и сертификат УЦ замените на
+значения вашего VPN-сервера:
+
+```text
+client
+dev tun
+proto udp
+remote vpn.example.com 1194
+remote-cert-tls server
+tls-version-min 1.2
+data-ciphers AES-256-GCM
+verb 3
+pkcs11-providers /Library/Alatyr/alatyr-opensc-pkcs11.dylib
+pkcs11-id '<строка pkcs11-id из отчёта alatyr-agent vpn>'
+<ca>
+-----BEGIN CERTIFICATE-----
+…сертификат УЦ, выпустившего сертификат VPN-сервера…
+-----END CERTIFICATE-----
+</ca>
+```
+
+Строка `data-ciphers` задаёт шифр канала данных явно, и OpenVPN не пишет в
+журнал предупреждение `--cipher is not set`. Шифр должен входить в список
+`data-ciphers` VPN-сервера; `AES-256-GCM` в нём есть по умолчанию.
+
+**Раздельный туннель.** Если VPN-сервер направляет в туннель только
+внутренние сети (не присылает `redirect-gateway`), публичный IP-адрес Mac
+после подключения не меняется — так и должно быть. Tunnelblick по умолчанию
+проверяет смену публичного адреса и в этом случае предупреждает, что адрес
+не изменился. Для такого подключения снимите флажок **Check if the apparent
+public IP address changed after connecting** (Проверять, изменился ли
+публичный IP-адрес после подключения) на вкладке **Settings**. Проверяйте
+работу туннеля доступом к внутреннему ресурсу, а не сайтами, показывающими
+ваш IP-адрес.
 
 При подключении Tunnelblick спрашивает PIN карты в своём окне. Со ступенью
 «Без подтверждения» PIN не спрашивается.
@@ -159,7 +201,7 @@ Tunnelblick **Connect** (Подключить) и введите PIN карты.
 начале журнала после подключения есть строки:
 
 ```text
-OpenVPN 2.6.23 … [PKCS11] …
+OpenVPN alatyr 2.7.10 … [PKCS11] …
 library versions: OpenSSL 3.5.10 …
 ```
 
