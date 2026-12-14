@@ -752,6 +752,7 @@ ALATYR_SERVER_CA_FINGERPRINT «<значение>»: отпечаток CA до�
 |---|---|
 | Windows (x64) | `alatyr-agent-1.7.0-x64.msi` |
 | macOS | `alatyr-agent-1.7.0.pkg` — подписан и нотаризован Apple |
+| macOS, VPN через Tunnelblick (необязательно) | `alatyr-tunnelblick-support-<версия>.pkg` — с выпуска 1.7.1; ставится после агента и только для Tunnelblick, см. [Tunnelblick на macOS](vpn/tunnelblick.md) |
 | Debian, Ubuntu | `alatyr-agent_1.7.0_amd64.deb` или `_arm64.deb`; окно и значок — `alatyr-agent-gui_1.7.0_amd64.deb` или `_arm64.deb` |
 | Fedora, RHEL, Alma, Rocky | `alatyr-agent-1.7.0-1.x86_64.rpm` или `.aarch64.rpm`; окно и значок — `alatyr-agent-gui-1.7.0-1.x86_64.rpm` или `.aarch64.rpm` |
 | Linux, проверка подписи пакетов | `alatyr-packages.asc` — открытый ключ OpenPGP |
@@ -1243,6 +1244,11 @@ fi
 - **VPN.** Модуль PKCS#11 для OpenVPN Connect входит в пакет агента, ставить
   OpenSC отдельно не нужно. Как подключаться и что настроить в админке —
   [VPN → macOS](vpn/setup.md#macos).
+- **VPN через Tunnelblick.** Нужен отдельный пакет поддержки
+  `alatyr-tunnelblick-support-<версия>.pkg` из того же выпуска: поставьте его
+  после агента вручную или через MDM. Обновление агента этот пакет не ставит
+  и не обновляет — новую версию доставляйте тем же путём. Шаги и выбор версии
+  OpenVPN в Tunnelblick — [Tunnelblick на macOS](vpn/tunnelblick.md).
 
 #### Сменить адрес сервера после установки
 
