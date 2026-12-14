@@ -162,7 +162,20 @@ Tunnelblick читает принудительные настройки при 
 alatyr-agent vpn
 ```
 
+Отчёт печатает готовые строки — скопируйте их в профиль как есть:
+
+```text
+# строки профиля .ovpn вместо cert/key:
+pkcs11-providers /Library/Alatyr/alatyr-opensc-pkcs11.dylib
+pkcs11-id '…'
+persist-key
+```
+
 Путь к модулю в профиле — `/Library/Alatyr/alatyr-opensc-pkcs11.dylib`.
+Если вместо строки `pkcs11-id` отчёт печатает комментарий «строка pkcs11-id
+не получена» с причиной, карта `vpn` ещё не видна системе: устраните причину
+и запустите `alatyr-agent vpn` ещё раз. Строку `pkcs11-id` не составляйте
+вручную.
 
 Эталонный профиль — адрес, порт, протокол и сертификат УЦ замените на
 значения вашего VPN-сервера:
@@ -178,6 +191,7 @@ data-ciphers AES-256-GCM
 verb 3
 pkcs11-providers /Library/Alatyr/alatyr-opensc-pkcs11.dylib
 pkcs11-id '<строка pkcs11-id из отчёта alatyr-agent vpn>'
+persist-key
 <ca>
 -----BEGIN CERTIFICATE-----
 …сертификат УЦ, выпустившего сертификат VPN-сервера…
