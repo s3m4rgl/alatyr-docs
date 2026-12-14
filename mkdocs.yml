@@ -121,6 +121,7 @@ nav:
       - Доступ по VPN:
           - Обзор: vpn/index.md
           - Настройка: vpn/setup.md
+          - Tunnelblick на macOS: vpn/tunnelblick.md
           - Нюансы и пределы: vpn/caveats.md
       - Приёмники (haproxy, nginx, OpenVPN): relying-parties.md
   - Справочник и эксплуатация:

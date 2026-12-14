@@ -51,7 +51,7 @@ Tokens` при этом пишет `No hardware tokens found`: она ищет �
 - **Ступень применяется при создании ключа.** После смены ступени нужен
   перевыпуск сертификата.
 
-**Tunnelblick модули PKCS#11 не загружает.** Сборки `openvpn` внутри
+**Сборки OpenVPN из Tunnelblick модули PKCS#11 не загружают.** Сборки `openvpn` внутри
 Tunnelblick подписаны с hardened runtime без разрешения
 `com.apple.security.cs.disable-library-validation`, поэтому macOS не даёт им
 загрузить сторонний модуль. Сообщения при этом причину не называют:
@@ -60,6 +60,9 @@ Tunnelblick подписаны с hardened runtime без разрешения
 |---|---|
 | по умолчанию (без PKCS#11) | `Options error: Unrecognized option … pkcs11-providers (2.6.14)` |
 | с PKCS#11 | `PKCS#11: Cannot initialize provider … CKR_FUNCTION_FAILED` |
+
+Для Tunnelblick в выпуске есть отдельный пакет со сборкой OpenVPN, которая
+загружает модуль агента: [«Tunnelblick на macOS»](tunnelblick.md).
 
 Связку ключей macOS OpenVPN Connect не читает.
 
