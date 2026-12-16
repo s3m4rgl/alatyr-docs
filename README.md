@@ -38,19 +38,19 @@ Kubernetes.
 Сервер и админка поставляются готовыми образами
 [`s3m4rgl/alatyr-server`](https://hub.docker.com/r/s3m4rgl/alatyr-server) и
 [`s3m4rgl/alatyr-frontend`](https://hub.docker.com/r/s3m4rgl/alatyr-frontend).
-Тег образов совпадает с номером выпуска (`1.7.0`) и задаётся явно: тега
+Тег образов совпадает с номером выпуска (`1.7.1`) и задаётся явно: тега
 `latest` нет, чтобы установка не сменила версию сама.
 
 ## Быстрый старт
 
 ### Docker Compose — набор развёртывания
 
-Скачайте `alatyr-deploy-1.7.0.tar.gz` со страницы
+Скачайте `alatyr-deploy-1.7.1.tar.gz` со страницы
 [выпуска](https://github.com/s3m4rgl/alatyr-docs/releases/latest):
 
 ```bash
-tar -xzf alatyr-deploy-1.7.0.tar.gz
-cd alatyr-deploy-1.7.0
+tar -xzf alatyr-deploy-1.7.1.tar.gz
+cd alatyr-deploy-1.7.1
 ./first-up.sh
 ```
 
