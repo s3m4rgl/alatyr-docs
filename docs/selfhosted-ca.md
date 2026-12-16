@@ -11,7 +11,7 @@
       Vault без правок кода.
 
     **Новым установкам рекомендуется набор развёртывания из выпуска**
-    (`alatyr-deploy-1.7.0.tar.gz`): в нём тот же встроенный Vault с корнем и
+    (`alatyr-deploy-<версия>.tar.gz`): в нём тот же встроенный Vault с корнем и
     промежуточным УЦ на каждую цель, HTTPS для админки, проверка настроек до
     подъёма и обновление одной командой — [Установка → Docker
     Compose](installation.md#вариант-1--docker-compose). Если ваш Vault уже
@@ -23,12 +23,14 @@
 и админка поднимаются на одной машине из готовых образов; Vault работает с
 настоящим файловым хранилищем, а не в демонстрационном режиме.
 
-Файлы лежат в репозитории документации:
-[`docker-compose.selfhosted.yml`](https://github.com/s3m4rgl/alatyr-docs/blob/main/docker-compose.selfhosted.yml),
-служебный сценарий
-[`vault-bootstrap.sh`](https://github.com/s3m4rgl/alatyr-docs/blob/main/vault-bootstrap.sh)
-и настройки Vault
-[`vault-selfhosted.hcl`](https://github.com/s3m4rgl/alatyr-docs/blob/main/vault-selfhosted.hcl).
+Файлы лежат в наборе развёртывания выпуска
+(`alatyr-deploy-<версия>.tar.gz`,
+[выпуски](https://github.com/s3m4rgl/alatyr-docs/releases)), каталог
+`selfhosted/`: `docker-compose.selfhosted.yml`, служебный сценарий
+`vault-bootstrap.sh` и настройки Vault `vault-selfhosted.hcl`. Берите их из
+того же выпуска, что и образы (`ALATYR_IMAGE_TAG`), и сверяйте архив с
+контрольными суммами выпуска ([подлинность файлов
+выпуска](installation.md#release-authenticity)).
 
 ## Что входит в состав
 
@@ -59,11 +61,11 @@
 `docker-compose.selfhosted.yml`**. Файл `.env` кладётся рядом.
 
 ```bash
-git clone https://github.com/s3m4rgl/alatyr-docs.git
-cd alatyr-docs
+tar -xzf alatyr-deploy-1.7.1.tar.gz
+cd alatyr-deploy-1.7.1/selfhosted
 
 cat > .env <<EOF
-ALATYR_IMAGE_TAG=1.7.0
+ALATYR_IMAGE_TAG=1.7.1
 DB_PASSWORD=<сильный пароль>
 ALATYR_LOCAL_AUTH_ENABLED=true
 ALATYR_LOCAL_JWT_SECRET=$(openssl rand -hex 32)
@@ -198,16 +200,21 @@ Kubernetes»](k8s/setup.md#шаг-1-научите-кластер-доверят
 
 **Результат.** Вход под прежним паролем не проходит, под новым — проходит.
 
-## Переход с 1.6.1 на 1.7.0
+## Переход с 1.6.1 на 1.7.1
 
 1. Снимите [резервную копию](#резервная-копия) всех трёх томов.
 2. Замените `docker-compose.selfhosted.yml`, `vault-bootstrap.sh` и
-   `vault-selfhosted.hcl` файлами из репозитория документации. `.env` —
-   ваш, его не заменяйте.
+   `vault-selfhosted.hcl` файлами из каталога `selfhosted/` набора
+   развёртывания выпуска, на который переходите (тот же переход — и с
+   1.7.0). Удобнее всего работать прямо в этом каталоге: скопируйте туда свой
+   `.env` — без него состав не поднимется, — и дальнейшие команды выполняйте
+   оттуда. `.env` — ваш, файлом из выпуска его не заменяйте. Имя проекта
+   закреплено в файле (`name: alatyr`), поэтому тома остаются прежними при
+   любом имени каталога.
 3. Допишите в `.env`:
 
     ```bash
-    ALATYR_IMAGE_TAG=1.7.0
+    ALATYR_IMAGE_TAG=1.7.1
     ALATYR_SCEP_ENC_KEY=<64 hex-символа: openssl rand -hex 32>
     ```
 
@@ -217,7 +224,7 @@ Kubernetes»](k8s/setup.md#шаг-1-научите-кластер-доверят
 4. Поднимите состав: `docker compose -f docker-compose.selfhosted.yml up -d`.
 
 **Результат.** `curl -s http://localhost:8090/api/v1/version` отвечает
-`1.7.0`, в журнале `vault-bootstrap` отпечаток корня тот же, что до
+`1.7.1`, в журнале `vault-bootstrap` отпечаток корня тот же, что до
 перехода, и «уже настроен — ключ не трогаю» у каждого промежуточного УЦ.
 Затем выполните [шаг 4](#шаг-4-проверьте-издателей-целей).
 
