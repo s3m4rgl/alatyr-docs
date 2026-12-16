@@ -836,17 +836,24 @@ gpg --show-keys --with-colons alatyr-packages.asc | awk -F: '$1=="fpr"{print $10
 # 097F49CE65E7C2F38646B17CEC6E5A31ECA7C80A
 ```
 
-На Fedora, RHEL и совместимых внесите ключ в базу `rpm` и проверьте пакет:
+Затем внесите ключ в систему — на Debian и Ubuntu положите его в
+`/etc/apt/keyrings`, на Fedora, RHEL и совместимых внесите в базу `rpm` и
+проверьте пакет:
 
 ```bash
+# Debian, Ubuntu
+sudo install -m 644 alatyr-packages.asc /etc/apt/keyrings/alatyr-packages.asc
+
+# Fedora, RHEL, Alma, Rocky
 sudo rpm --import alatyr-packages.asc
 rpm --checksig alatyr-agent-1.7.0-1.x86_64.rpm   # digests signatures OK
 ```
 
-Внесённый ключ нужен и дальше: с ним агент принимает следующие выпуски,
-которые раздаёт сервер Alatyr. Проверка пакета `.deb` и перевод агентов
-1.6.x — `UPGRADE.md` набора развёртывания, раздел «Агенты Linux 1.6.x →
-1.7.0».
+Внесённый ключ нужен и дальше: по нему агент проверяет подпись пакетов
+следующих выпусков, которые раздаёт сервер Alatyr. Без внесённого ключа
+агент не примет своих следующих обновлений. Проверка пакета `.deb` и перевод
+агентов 1.6.x — `UPGRADE.md` набора развёртывания, раздел «Агенты Linux
+1.6.x → 1.7.0».
 
 #### Шаг 2. Поставьте пакет вместе с параметрами
 
