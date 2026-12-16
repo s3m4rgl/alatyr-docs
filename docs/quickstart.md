@@ -243,10 +243,13 @@ docker compose exec server alatyr-server reset-admin-password --email admin@exam
     sudo dnf install ./alatyr-agent-1.7.0-*.x86_64.rpm ./alatyr-agent-gui-1.7.0-*.x86_64.rpm
     ```
 
-    Debian, Ubuntu — проверьте подпись пакетов по `UPGRADE.md` набора и
-    поставьте их поверх прежних:
+    Debian, Ubuntu — проверьте подпись пакетов по `UPGRADE.md` набора,
+    положите ключ в `/etc/apt/keyrings` (по нему агент 1.7.0 проверяет
+    подпись следующих обновлений; без ключа он их не примет) и поставьте
+    пакеты поверх прежних:
 
     ```bash
+    sudo install -m 644 alatyr-packages.asc /etc/apt/keyrings/alatyr-packages.asc
     sudo apt install ./alatyr-agent_1.7.0_amd64.deb ./alatyr-agent-gui_1.7.0_amd64.deb
     ```
 
