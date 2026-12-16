@@ -111,8 +111,8 @@ Windows и Linux, Secure Enclave на macOS либо поддерживаема�
 задаётся явно, чтобы установка не сменилась сама при следующем
 `docker compose pull`.
 
-Тег образов совпадает с номером выпуска: для выпуска 1.7.0 это
-`s3m4rgl/alatyr-server:1.7.0` и `s3m4rgl/alatyr-frontend:1.7.0`. Версия
+Тег образов совпадает с номером выпуска: для выпуска 1.7.1 это
+`s3m4rgl/alatyr-server:1.7.1` и `s3m4rgl/alatyr-frontend:1.7.1`. Версия
 сервера и версия админки выпускаются парой и совпадают; берите один и тот же
 тег для обоих. В наборе развёртывания тег уже вписан.
 
@@ -181,8 +181,8 @@ nginx, Keycloak) закреплены по digest (`образ:версия@sha2
     `agents/linux/alatyr-packages.asc`.
 
     ```bash
-    tar -xzf alatyr-deploy-1.7.0.tar.gz
-    cd alatyr-deploy-1.7.0
+    tar -xzf alatyr-deploy-1.7.1.tar.gz
+    cd alatyr-deploy-1.7.1
     ./first-up.sh
     ```
 
@@ -224,7 +224,7 @@ nginx, Keycloak) закреплены по digest (`образ:версия@sha2
 набор может настроить Vault сам одноразовым токеном администратора.
 
 ```bash
-VER=1.7.0      # номер выпуска со страницы выпуска
+VER=1.7.1      # номер выпуска со страницы выпуска
 tar -xzf alatyr-deploy-$VER.tar.gz
 cd alatyr-deploy-$VER
 cp .env.example .env
@@ -414,7 +414,7 @@ helm upgrade --install alatyr alatyr-1.7.1.tgz \
   --namespace alatyr --create-namespace \
   --set image.server=s3m4rgl/alatyr-server \
   --set image.frontend=s3m4rgl/alatyr-frontend \
-  --set image.tag=1.7.0 \
+  --set image.tag=1.7.1 \
   --set secrets.existingSecret=alatyr-secrets \
   --set vault.addr=https://vault.corp.example:8200 \
   --set ingress.enabled=true \
@@ -786,13 +786,13 @@ ALATYR_SERVER_CA_FINGERPRINT «<значение>»: отпечаток CA до�
 выпуска](https://github.com/s3m4rgl/alatyr-docs/releases/latest) — возьмите
 файлы своей платформы:
 
-| Платформа | Файлы выпуска 1.7.0 |
+| Платформа | Файлы выпуска 1.7.1 |
 |---|---|
-| Windows (x64) | `alatyr-agent-1.7.0-x64.msi` |
-| macOS | `alatyr-agent-1.7.0.pkg` — подписан и нотаризован Apple |
+| Windows (x64) | `alatyr-agent-1.7.1-x64.msi` |
+| macOS | `alatyr-agent-1.7.1.pkg` — подписан и нотаризован Apple |
 | macOS, VPN через Tunnelblick (необязательно) | `alatyr-tunnelblick-support-<версия>.pkg` — с выпуска 1.7.1; ставится после агента и только для Tunnelblick, см. [Tunnelblick на macOS](vpn/tunnelblick.md) |
-| Debian, Ubuntu | `alatyr-agent_1.7.0_amd64.deb` или `_arm64.deb`; окно и значок — `alatyr-agent-gui_1.7.0_amd64.deb` или `_arm64.deb` |
-| Fedora, RHEL, Alma, Rocky | `alatyr-agent-1.7.0-1.x86_64.rpm` или `.aarch64.rpm`; окно и значок — `alatyr-agent-gui-1.7.0-1.x86_64.rpm` или `.aarch64.rpm` |
+| Debian, Ubuntu | `alatyr-agent_1.7.1_amd64.deb` или `_arm64.deb`; окно и значок — `alatyr-agent-gui_1.7.1_amd64.deb` или `_arm64.deb` |
+| Fedora, RHEL, Alma, Rocky | `alatyr-agent-1.7.1-1.x86_64.rpm` или `.aarch64.rpm`; окно и значок — `alatyr-agent-gui-1.7.1-1.x86_64.rpm` или `.aarch64.rpm` |
 | Linux, проверка подписи пакетов | `alatyr-packages.asc` — открытый ключ OpenPGP |
 
 Адрес сервера в пакеты не вшит и задаётся при установке. Строки установки
@@ -846,7 +846,7 @@ sudo install -m 644 alatyr-packages.asc /etc/apt/keyrings/alatyr-packages.asc
 
 # Fedora, RHEL, Alma, Rocky
 sudo rpm --import alatyr-packages.asc
-rpm --checksig alatyr-agent-1.7.0-1.x86_64.rpm   # digests signatures OK
+rpm --checksig alatyr-agent-1.7.1-1.x86_64.rpm   # digests signatures OK
 ```
 
 Внесённый ключ нужен и дальше: по нему агент проверяет подпись пакетов
@@ -867,13 +867,13 @@ rpm --checksig alatyr-agent-1.7.0-1.x86_64.rpm   # digests signatures OK
 sudo ALATYR_SERVER="https://alatyr.your-domain.example" \
      ALATYR_SERVER_CA_FINGERPRINT="<корень Alatyr>" \
      ALATYR_CORP_DOMAIN="your-domain.example" \
-     apt install ./alatyr-agent_1.7.0_amd64.deb ./alatyr-agent-gui_1.7.0_amd64.deb
+     apt install ./alatyr-agent_1.7.1_amd64.deb ./alatyr-agent-gui_1.7.1_amd64.deb
 
 # Fedora, RHEL, Alma, Rocky — агент, окно и значок
 sudo ALATYR_SERVER="https://alatyr.your-domain.example" \
      ALATYR_SERVER_CA_FINGERPRINT="<корень Alatyr>" \
      ALATYR_CORP_DOMAIN="your-domain.example" \
-     dnf install ./alatyr-agent-1.7.0-1.x86_64.rpm ./alatyr-agent-gui-1.7.0-1.x86_64.rpm
+     dnf install ./alatyr-agent-1.7.1-1.x86_64.rpm ./alatyr-agent-gui-1.7.1-1.x86_64.rpm
 ```
 
 Ставьте через `apt install`, а не `dpkg -i`: только `apt` доставляет
@@ -1118,7 +1118,7 @@ nc -z -G5 alatyr.your-domain.example 8200 && echo "OK   8200/tcp" || echo "ПР�
 блок работал из любого каталога:
 
 ```bash
-PKG="$HOME/Downloads/alatyr-agent-1.7.0.pkg"   # полный путь к скачанному пакету
+PKG="$HOME/Downloads/alatyr-agent-1.7.1.pkg"   # полный путь к скачанному пакету
 SERVER=https://alatyr.your-domain.example     # адрес API сервера, см. ниже
 CA_FP='<корень Alatyr>'                       # корень HTTPS-сертификата сервера (за прокси — корень прокси)
 CORP_DOMAIN=your-domain.example
@@ -1640,7 +1640,7 @@ msiexec /x alatyr-agent-<версия>-x64.msi /qn PURGE=1    # полная о�
 
 > Команды `alatyr-agent uninstall` нет в агентах версий до 1.6.0. Проверьте
 > версию: `alatyr-agent version`. На более ранней версии сначала
-> поставьте агент 1.7.0 поверх существующего, затем выполните удаление.
+> поставьте агент 1.7.1 поверх существующего, затем выполните удаление.
 
 | ОС | Команда |
 |---|---|
