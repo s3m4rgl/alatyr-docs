@@ -84,6 +84,8 @@ nav:
       - Конфигурация: configuration.md
   - Администрирование:
       - Управление и роли: administration.md
+      - Карточка устройства: device-card.md
+      - Типовые сценарии: scenarios.md
       - Агенты: agents.md
       - Окно агента: agent-window.md
       - Wi-Fi и проводной 802.1X:
