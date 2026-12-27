@@ -90,6 +90,7 @@ nav:
           - Обзор: wifi/index.md
           - Настройка сети: wifi/setup.md
           - Имя RADIUS-сервера: wifi/server-name.md
+          - Частный MAC-адрес: wifi/private-mac.md
           - Сторона RADIUS: wifi/radius.md
           - Нюансы и пределы: wifi/caveats.md
       - mTLS пользователя:
